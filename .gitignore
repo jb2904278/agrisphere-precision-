@@ -1,0 +1,25 @@
+# Operating System Files
+.DS_Store
+Thumbs.db
+
+# Documentation & Generated Presentation Files
+docs/
+*.pdf
+*.docx
+*.doc
+
+# Python & Build artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyc
+
+# Environment & Local secrets
+.env
+.env.local
+
+# Databases & local sqlite
+*.db
+*.sqlite
+*.sqlite3
+
