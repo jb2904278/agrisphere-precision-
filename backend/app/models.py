@@ -46,3 +46,88 @@ class TelemetryReading(Base):
         # of "latest reading for device_id".
         Index("ix_device_timestamp_desc", "device_id", timestamp.desc()),
     )
+
+
+class Field(Base):
+    """
+    Sub-Issue 3.1 & 3.3 — Field configuration and agronomic parameters.
+    Stores crop type, soil moisture thresholds (field capacity, wilting point),
+    effective root-zone depth, and irrigation hardware flow rates.
+    """
+    __tablename__ = "fields"
+
+    id = Column(Integer, primary_key=True, index=True)
+    field_id = Column(String, unique=True, nullable=False, index=True)
+    name = Column(String, nullable=False)
+    area_hectares = Column(Float, nullable=False, default=1.0)
+    crop_type = Column(String, nullable=False, default="corn")
+    growth_stage = Column(String, nullable=False, default="mid_season")  # initial, development, mid_season, late_season
+    soil_type = Column(String, nullable=False, default="loam")
+    field_capacity = Column(Float, nullable=False, default=32.0)  # Volumetric water % (e.g., 32%)
+    wilting_point = Column(Float, nullable=False, default=14.0)   # Volumetric water % (e.g., 14%)
+    root_depth_m = Column(Float, nullable=False, default=0.6)     # Zr in meters
+    mad_depletion_fraction = Column(Float, nullable=False, default=0.50)  # Management Allowed Depletion (p)
+    irrigation_flow_rate_lph = Column(Float, nullable=False, default=25000.0)  # Liters per hour pump capacity
+    application_efficiency = Column(Float, nullable=False, default=0.90)  # Distribution uniformity / efficiency
+    is_active = Column(Boolean, default=True, nullable=False, index=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+
+class WeatherForecast(Base):
+    """
+    Sub-Issue 3.1 & 3.2 — Weather data and short-term rainfall forecasts.
+    Provides daily reference evapotranspiration (ET0) and 24h/48h rainfall predictions.
+    """
+    __tablename__ = "weather_forecasts"
+
+    id = Column(Integer, primary_key=True, index=True)
+    field_id = Column(String, nullable=False, index=True)
+    forecast_date = Column(DateTime(timezone=True), nullable=False)
+    et0_mm = Column(Float, nullable=False, default=4.5)  # Reference evapotranspiration (mm/day)
+    rainfall_mm_24h = Column(Float, nullable=False, default=0.0)
+    rain_prob_24h = Column(Float, nullable=False, default=0.0)  # 0 to 100%
+    rainfall_mm_48h = Column(Float, nullable=False, default=0.0)
+    rain_prob_48h = Column(Float, nullable=False, default=0.0)  # 0 to 100%
+    temperature_c = Column(Float, nullable=True)
+    humidity_pct = Column(Float, nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    __table_args__ = (
+        Index("ix_weather_field_date_desc", "field_id", forecast_date.desc()),
+    )
+
+
+class IrrigationRecommendation(Base):
+    """
+    Sub-Issue 3.1, 3.2, 3.3 — Daily Automated Irrigation Recommendations.
+    Specifies exact action (IRRIGATE / DO_NOT_IRRIGATE), depth in mm,
+    volume in liters, and pump run duration in hours, with complete
+    scientific explanation breakdown.
+    """
+    __tablename__ = "irrigation_recommendations"
+
+    id = Column(Integer, primary_key=True, index=True)
+    field_id = Column(String, nullable=False, index=True)
+    timestamp = Column(DateTime(timezone=True), nullable=False)
+
+    # Core Recommendation Action
+    action = Column(String, nullable=False)  # "IRRIGATE" or "DO_NOT_IRRIGATE"
+    recommended_depth_mm = Column(Float, nullable=False)
+    recommended_volume_liters = Column(Float, nullable=False)
+    pump_runtime_hours = Column(Float, nullable=False)
+
+    # Scientific Explanation Breakdown
+    explanation_root_depletion_dr = Column(Float, nullable=False)
+    explanation_today_etc = Column(Float, nullable=False)
+    explanation_forecast_rain_credit = Column(Float, nullable=False)
+    explanation_net_water_need = Column(Float, nullable=False)
+    explanation_summary = Column(String, nullable=True)
+
+    # Audit & Status Flags
+    is_fallback = Column(Boolean, default=False, nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    __table_args__ = (
+        Index("ix_rec_field_timestamp_desc", "field_id", timestamp.desc()),
+    )
+

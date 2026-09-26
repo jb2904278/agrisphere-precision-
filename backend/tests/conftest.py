@@ -1,3 +1,7 @@
+import os
+# Ensure tests default to SQLite if PostgreSQL is not running
+os.environ.setdefault("DATABASE_URL", "sqlite:///./test.db")
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -18,6 +22,17 @@ def fresh_db():
 @pytest.fixture
 def client():
     return TestClient(app)
+
+
+@pytest.fixture
+def db_session():
+    """Provides a database session for test setup and direct database assertions."""
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+
 
 
 @pytest.fixture
