@@ -1,6 +1,19 @@
 """
 Sub-Issue 1.1 — PostgreSQL time-series schema.
 
+FIXES (Story 1 audit):
+  - [Fix #3] telemetry_readings now uses a COMPOSITE PRIMARY KEY
+    (device_id, timestamp) instead of a surrogate `id` column. One probe can
+    only report one reading per instant, so a retried packet is a duplicate
+    and is ignored at insert time (see crud.create_readings).
+  - [Fix #2] Added the (field_id, timestamp DESC) B-tree index required by
+    Sub-Issue 1.1. The latest/history endpoints filter by field_id, so this
+    is the index they actually use. The redundant single-column field_id
+    index was removed.
+  - [Optional fix] sensor_devices.token_expires_at (nullable) lets a probe's
+    bearer token expire; NULL means "never expires".
+  The matching schema change for existing databases is migration 0003.
+
 sensor_devices: one row per physical IoT probe, holding a HASH of its bearer
 token (never the raw token) so a leaked database dump doesn't leak live
 credentials.
@@ -22,16 +35,18 @@ class SensorDevice(Base):
     field_id = Column(String, nullable=False, index=True)
     bearer_token_hash = Column(String, nullable=False)
     is_active = Column(Boolean, default=True, nullable=False)
+    # NULL = token never expires
+    token_expires_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
 
 class TelemetryReading(Base):
     __tablename__ = "telemetry_readings"
 
-    id = Column(Integer, primary_key=True, index=True)
-    device_id = Column(String, nullable=False)
-    field_id = Column(String, nullable=False, index=True)
-    timestamp = Column(DateTime(timezone=True), nullable=False)
+    # Composite primary key: one reading per device per timestamp
+    device_id = Column(String, primary_key=True)
+    timestamp = Column(DateTime(timezone=True), primary_key=True)
+    field_id = Column(String, nullable=False)
 
     # Criterion 2 — multi-depth volumetric water content
     moisture_10cm = Column(Float, nullable=False)
@@ -45,6 +60,8 @@ class TelemetryReading(Base):
         # Criterion 4: composite index, timestamp descending -> O(1)-ish lookup
         # of "latest reading for device_id".
         Index("ix_device_timestamp_desc", "device_id", timestamp.desc()),
+        # Sub-Issue 1.1: per-field latest / history range scans
+        Index("ix_field_timestamp_desc", "field_id", timestamp.desc()),
     )
 
 

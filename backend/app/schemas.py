@@ -5,26 +5,59 @@ Field(..., ge=X, le=Y) is Pydantic's declarative range check. A moisture
 value of 115% or a temperature of 90C fails validation before our code ever
 runs, and FastAPI automatically turns that into an HTTP 422 response with a
 clear error message — no manual `if` checks needed.
+
+FIXES (Story 1 audit):
+  - [Optional fix] Strict type checking: numeric and string fields use strict=True,
+    so a string such as "22.5" is rejected with 422 instead of being coerced.
+    Unknown/extra keys are rejected (extra="forbid") so corrupted packets
+    can't slip through. The timestamp must carry a timezone and is
+    normalised to UTC before storage.
+  - [Criterion 2] soil_temperature_c and battery_voltage are now REQUIRED in
+    every packet (they were optional).
+  - [Fix #4] TelemetryIngestBatch: the ingest endpoint accepts either one
+    packet or a JSON array of up to 500 packets.
+  - [Fix #6] TelemetryBucketOut / TelemetryHistoryOut: response models for
+    the history endpoint's hourly/daily rollups.
 """
-from datetime import datetime
-from typing import Optional
-from pydantic import BaseModel, Field, ConfigDict
+from datetime import datetime, timezone
+from typing import Annotated, List, Literal, Optional, Union
+from pydantic import AwareDatetime, BaseModel, Field, ConfigDict, field_validator
+
+MAX_INGEST_BATCH = 500
 
 
 class TelemetryIngestRequest(BaseModel):
-    device_id: str
-    field_id: str
-    timestamp: datetime
+    model_config = ConfigDict(extra="forbid")
+
+    device_id: str = Field(..., strict=True, min_length=1)
+    field_id: str = Field(..., strict=True, min_length=1)
+    timestamp: AwareDatetime
 
     # Volumetric water content is a percentage of soil volume -> 0-100 is the
     # only physically possible range.
-    moisture_10cm: float = Field(..., ge=0, le=100, description="Surface moisture %")
-    moisture_30cm: float = Field(..., ge=0, le=100, description="Feeder root zone moisture %")
-    moisture_60cm: float = Field(..., ge=0, le=100, description="Subsoil drainage moisture %")
+    moisture_10cm: float = Field(..., strict=True, ge=0, le=100, description="Surface moisture %")
+    moisture_30cm: float = Field(..., strict=True, ge=0, le=100, description="Feeder root zone moisture %")
+    moisture_60cm: float = Field(..., strict=True, ge=0, le=100, description="Subsoil drainage moisture %")
 
     # Soil temperature above ~65C or below -40C indicates a faulty sensor.
-    soil_temperature_c: Optional[float] = Field(None, ge=-40, le=65)
-    battery_voltage: Optional[float] = Field(None, ge=0, le=12)
+    soil_temperature_c: float = Field(..., strict=True, ge=-40, le=65)
+    battery_voltage: float = Field(..., strict=True, ge=0, le=12)
+
+    @field_validator("timestamp")
+    @classmethod
+    def _to_utc(cls, v: datetime) -> datetime:
+        return v.astimezone(timezone.utc)
+
+
+TelemetryIngestBatch = Union[
+    TelemetryIngestRequest,
+    Annotated[List[TelemetryIngestRequest], Field(min_length=1, max_length=MAX_INGEST_BATCH)],
+]
+
+
+class TelemetryIngestAccepted(BaseModel):
+    status: Literal["accepted"] = "accepted"
+    received: int
 
 
 class TelemetryReadingOut(BaseModel):
@@ -38,6 +71,27 @@ class TelemetryReadingOut(BaseModel):
     moisture_60cm: float
     soil_temperature_c: Optional[float]
     battery_voltage: Optional[float]
+
+
+class TelemetryBucketOut(BaseModel):
+    """One hourly/daily rollup bucket: averages over the readings in it."""
+    bucket_start: datetime
+    reading_count: int
+    avg_moisture_10cm: float
+    avg_moisture_30cm: float
+    avg_moisture_60cm: float
+    avg_soil_temperature_c: Optional[float]
+    avg_battery_voltage: Optional[float]
+
+
+class TelemetryHistoryOut(BaseModel):
+    """`readings` is filled for aggregation=raw, `buckets` for hourly/daily."""
+    field_id: str
+    aggregation: Literal["raw", "hourly", "daily"]
+    start: Optional[datetime]
+    end: Optional[datetime]
+    readings: Optional[List[TelemetryReadingOut]] = None
+    buckets: Optional[List[TelemetryBucketOut]] = None
 
 
 # ============================================================================

@@ -1,18 +1,45 @@
+"""
+FIXES (Story 1 audit):
+  - [Fix #4] create_readings: ONE multi-row INSERT ... ON CONFLICT DO NOTHING
+    per request (batch insert) instead of one INSERT + COMMIT + SELECT per
+    reading. A retried packet with the same (device_id, timestamp) primary
+    key is silently skipped instead of erroring.
+  - [Fix #5] get_history: optional start/end timestamp range filters.
+  - [Fix #6] get_history_buckets: hourly/daily rollups computed in SQL
+    (date_trunc on Postgres, strftime on the SQLite dev/test fallback).
+"""
+from datetime import datetime, timezone
+from typing import List, Optional
+
+from sqlalchemy import func, literal_column
 from sqlalchemy.orm import Session
 from . import models, schemas
 
 
-def create_reading(db: Session, reading: schemas.TelemetryIngestRequest) -> models.TelemetryReading:
-    db_reading = models.TelemetryReading(**reading.model_dump())
-    db.add(db_reading)
+def _insert_ignoring_duplicates(db: Session, table):
+    dialect = db.get_bind().dialect.name
+    if dialect == "postgresql":
+        from sqlalchemy.dialects.postgresql import insert
+    elif dialect == "sqlite":
+        from sqlalchemy.dialects.sqlite import insert
+    else:
+        raise NotImplementedError(f"Unsupported database dialect: {dialect}")
+    return insert(table)
+
+
+def create_readings(db: Session, readings: List[schemas.TelemetryIngestRequest]) -> None:
+    stmt = (
+        _insert_ignoring_duplicates(db, models.TelemetryReading)
+        .values([r.model_dump() for r in readings])
+        .on_conflict_do_nothing(index_elements=["device_id", "timestamp"])
+    )
+    db.execute(stmt)
     db.commit()
-    db.refresh(db_reading)
-    return db_reading
 
 
 def get_latest_reading(db: Session, field_id: str):
-    # Uses the composite (device_id, timestamp DESC) index by ordering on
-    # timestamp — Criterion 4 / 5's performance guarantee.
+    # Served by the (field_id, timestamp DESC) index — Criterion 4 / 5's
+    # performance guarantee.
     return (
         db.query(models.TelemetryReading)
         .filter(models.TelemetryReading.field_id == field_id)
@@ -21,14 +48,82 @@ def get_latest_reading(db: Session, field_id: str):
     )
 
 
-def get_history(db: Session, field_id: str, limit: int = 500):
+def _filter_range(query, start: Optional[datetime], end: Optional[datetime]):
+    ts = models.TelemetryReading.timestamp
+    if start is not None:
+        query = query.filter(ts >= start)
+    if end is not None:
+        query = query.filter(ts <= end)
+    return query
+
+
+def get_history(
+    db: Session,
+    field_id: str,
+    start: Optional[datetime] = None,
+    end: Optional[datetime] = None,
+    limit: int = 500,
+):
+    query = db.query(models.TelemetryReading).filter(models.TelemetryReading.field_id == field_id)
     return (
-        db.query(models.TelemetryReading)
-        .filter(models.TelemetryReading.field_id == field_id)
+        _filter_range(query, start, end)
         .order_by(models.TelemetryReading.timestamp.desc())
         .limit(limit)
         .all()
     )
+
+
+_PG_TRUNC_UNIT = {"hourly": "'hour'", "daily": "'day'"}
+_SQLITE_BUCKET_FORMAT = {"hourly": "%Y-%m-%d %H:00:00", "daily": "%Y-%m-%d 00:00:00"}
+
+
+def _bucket_expr(db: Session, aggregation: str):
+    ts = models.TelemetryReading.timestamp
+    if db.get_bind().dialect.name == "postgresql":
+        # Literal unit (not a bind param) so SELECT and GROUP BY are the
+        # identical expression; values come from the fixed dict above.
+        return func.date_trunc(literal_column(_PG_TRUNC_UNIT[aggregation]), ts)
+    return func.strftime(_SQLITE_BUCKET_FORMAT[aggregation], ts)
+
+
+def get_history_buckets(
+    db: Session,
+    field_id: str,
+    aggregation: str,
+    start: Optional[datetime] = None,
+    end: Optional[datetime] = None,
+    limit: int = 500,
+) -> List[schemas.TelemetryBucketOut]:
+    r = models.TelemetryReading
+    bucket = _bucket_expr(db, aggregation).label("bucket_start")
+    query = db.query(
+        bucket,
+        func.count().label("reading_count"),
+        func.avg(r.moisture_10cm).label("avg_moisture_10cm"),
+        func.avg(r.moisture_30cm).label("avg_moisture_30cm"),
+        func.avg(r.moisture_60cm).label("avg_moisture_60cm"),
+        func.avg(r.soil_temperature_c).label("avg_soil_temperature_c"),
+        func.avg(r.battery_voltage).label("avg_battery_voltage"),
+    ).filter(r.field_id == field_id)
+    rows = (
+        _filter_range(query, start, end)
+        .group_by(bucket)
+        .order_by(bucket.desc())
+        .limit(limit)
+        .all()
+    )
+
+    buckets = []
+    for row in rows:
+        data = row._asdict()
+        bucket_start = data["bucket_start"]
+        if isinstance(bucket_start, str):  # SQLite strftime returns text
+            bucket_start = datetime.fromisoformat(bucket_start)
+        if bucket_start.tzinfo is None:
+            bucket_start = bucket_start.replace(tzinfo=timezone.utc)
+        data["bucket_start"] = bucket_start
+        buckets.append(schemas.TelemetryBucketOut(**data))
+    return buckets
 
 
 # ============================================================================

@@ -1,3 +1,8 @@
+"""
+FIXES (Story 1 audit):
+  - [Optional fix] make_device fixture: provisions extra probes (inactive,
+    expired token, different field) for the new auth tests.
+"""
 import os
 # Ensure tests default to SQLite if PostgreSQL is not running
 os.environ.setdefault("DATABASE_URL", "sqlite:///./test.db")
@@ -36,18 +41,25 @@ def db_session():
 
 
 @pytest.fixture
-def registered_device():
+def make_device():
+    """Factory: provisions a probe with a hardware bearer token and returns its credentials."""
+    def _make(device_id, field_id, token, is_active=True, token_expires_at=None):
+        db = SessionLocal()
+        device = SensorDevice(
+            device_id=device_id,
+            field_id=field_id,
+            bearer_token_hash=hash_token(token),
+            is_active=is_active,
+            token_expires_at=token_expires_at,
+        )
+        db.add(device)
+        db.commit()
+        db.close()
+        return {"device_id": device_id, "field_id": field_id, "token": token}
+    return _make
+
+
+@pytest.fixture
+def registered_device(make_device):
     """Simulates a probe that was provisioned with a hardware bearer token."""
-    db = SessionLocal()
-    raw_token = "test-secret-token-abc123"
-    device = SensorDevice(
-        device_id="probe-001",
-        field_id="field-A",
-        bearer_token_hash=hash_token(raw_token),
-        is_active=True,
-    )
-    db.add(device)
-    db.commit()
-    db.refresh(device)
-    db.close()
-    return {"device_id": device.device_id, "field_id": device.field_id, "token": raw_token}
+    return make_device("probe-001", "field-A", "test-secret-token-abc123")

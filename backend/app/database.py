@@ -5,6 +5,16 @@ In production this points at PostgreSQL (see Sub-Issue 1.1 / the Alembic
 migration in alembic/versions/). For local dev and the automated test suite
 it falls back to SQLite so the whole story can be exercised without a live
 Postgres instance.
+
+FIXES (Story 1 audit):
+  - [Load-test fix] The connection pool is now sized explicitly. FastAPI runs
+    sync endpoints on a 40-thread pool, so pool_size + max_overflow defaults
+    to 40: every worker thread can hold a connection at once, and a burst of
+    concurrent ingest requests queues for threads instead of timing out
+    waiting for a connection. Tunable via DB_POOL_SIZE / DB_MAX_OVERFLOW /
+    DB_POOL_TIMEOUT.
+  - A SQLite URL supplied via DATABASE_URL (as the test suite does) now also
+    gets check_same_thread=False; previously only the no-URL fallback did.
 """
 import os
 from dotenv import load_dotenv
@@ -14,14 +24,18 @@ load_dotenv()
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker, declarative_base
 
-DATABASE_URL = os.getenv("DATABASE_URL")
-if not DATABASE_URL:
-    # Fallback to SQLite for local development and tests
-    DATABASE_URL = "sqlite:///./telemetry.db"
-    connect_args = {"check_same_thread": False}
-    engine = create_engine(DATABASE_URL, connect_args=connect_args)
-else:
-    engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+# Fallback to SQLite for local development and tests
+DATABASE_URL = os.getenv("DATABASE_URL") or "sqlite:///./telemetry.db"
+
+connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
+engine = create_engine(
+    DATABASE_URL,
+    connect_args=connect_args,
+    pool_pre_ping=True,
+    pool_size=int(os.getenv("DB_POOL_SIZE", "20")),
+    max_overflow=int(os.getenv("DB_MAX_OVERFLOW", "20")),
+    pool_timeout=int(os.getenv("DB_POOL_TIMEOUT", "10")),
+)
 
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
