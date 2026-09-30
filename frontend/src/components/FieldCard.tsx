@@ -1,0 +1,151 @@
+import React from 'react';
+import type { FieldDashboardData } from '../types/dashboard';
+import { SensorHealthBadge } from './SensorHealthBadge';
+import { MultiDepthGauge } from './MultiDepthGauge';
+import { SparklineChart } from './SparklineChart';
+import { Layers, MapPin, Droplets } from 'lucide-react';
+
+interface FieldCardProps {
+  data: FieldDashboardData;
+  onSelectField?: (fieldId: string) => void;
+}
+
+function getCropEmoji(cropType: string): string {
+  switch (cropType.toLowerCase()) {
+    case 'corn':
+      return '🌽';
+    case 'wheat':
+      return '🌾';
+    case 'tomato':
+      return '🍅';
+    case 'potato':
+      return '🥔';
+    case 'soybean':
+      return '🌱';
+    case 'cotton':
+      return '☁️';
+    case 'alfalfa':
+      return '🌿';
+    default:
+      return '🌱';
+  }
+}
+
+export const FieldCard: React.FC<FieldCardProps> = ({ data, onSelectField }) => {
+  const { field, telemetry, sensorHealth, hourly24hHistory, irrigationStatus } = data;
+
+  const cropEmoji = getCropEmoji(field.crop_type);
+  const formattedAcreage = `${Number(field.area_hectares).toFixed(2)} ha`;
+
+  return (
+    <div
+      className="field-card"
+      data-testid="field-card"
+      data-field-id={field.field_id}
+      onClick={() => onSelectField?.(field.field_id)}
+    >
+      {/* Card Header */}
+      <div className="field-card-header">
+        <div className="field-header-left">
+          <div className="field-title-group">
+            <h3 className="field-name" data-testid="field-name">
+              {field.name}
+            </h3>
+            <span
+              className={`crop-badge crop-badge-${field.crop_type.toLowerCase()}`}
+              data-testid="crop-badge"
+            >
+              <span>{cropEmoji}</span>
+              <span>{field.crop_type}</span>
+            </span>
+          </div>
+
+          <div className="field-meta-row">
+            <span className="field-meta-item">
+              <span className="soil-type-tag" data-testid="soil-type">
+                <Layers size={11} /> {field.soil_type.replace('_', ' ')}
+              </span>
+            </span>
+            <span className="field-meta-item">
+              <span className="acreage-text" data-testid="field-acreage">
+                {formattedAcreage}
+              </span>
+            </span>
+            {field.region && (
+              <span className="field-meta-item" style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                <MapPin size={11} /> {field.region}
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Sensor Connection Health Badge */}
+        <SensorHealthBadge
+          status={sensorHealth.status}
+          lastReadingTimestamp={telemetry.timestamp}
+          timeAgoText={sensorHealth.lastPingAgoFormatted}
+          batteryVoltage={telemetry.battery_voltage}
+          deviceId={telemetry.device_id}
+        />
+      </div>
+
+      {/* Multi-Depth Soil Moisture Gauges (10cm, 30cm, 60cm) */}
+      <MultiDepthGauge
+        moisture10cm={telemetry.moisture_10cm}
+        moisture30cm={telemetry.moisture_30cm}
+        moisture60cm={telemetry.moisture_60cm}
+      />
+
+      {/* Embedded 24-Hour Sparkline Chart */}
+      <SparklineChart
+        history={hourly24hHistory}
+        fieldId={field.field_id}
+        depthSelector="30cm"
+      />
+
+      {/* Irrigation Recommendation Status Footer */}
+      {irrigationStatus && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            padding: '0.65rem 0.85rem',
+            borderRadius: 'var(--radius-md)',
+            background:
+              irrigationStatus.action === 'IRRIGATE'
+                ? 'rgba(239, 68, 68, 0.12)'
+                : 'rgba(16, 185, 129, 0.08)',
+            border:
+              irrigationStatus.action === 'IRRIGATE'
+                ? '1px solid rgba(239, 68, 68, 0.3)'
+                : '1px solid rgba(16, 185, 129, 0.2)',
+            fontSize: '0.75rem',
+          }}
+          data-testid="irrigation-status-banner"
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <Droplets
+              size={14}
+              color={irrigationStatus.action === 'IRRIGATE' ? '#ef4444' : '#10b981'}
+            />
+            <span
+              style={{
+                fontWeight: 700,
+                color: irrigationStatus.action === 'IRRIGATE' ? '#ef4444' : '#10b981',
+              }}
+            >
+              {irrigationStatus.action === 'IRRIGATE' ? 'Action: Irrigate' : 'Action: Hold (Optimal)'}
+            </span>
+          </div>
+
+          {irrigationStatus.recommendedDepthMm && (
+            <span style={{ color: 'var(--text-secondary)', fontFamily: 'var(--font-mono)' }}>
+              +{irrigationStatus.recommendedDepthMm} mm
+            </span>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
