@@ -21,7 +21,9 @@ export async function fetchFarmerDashboardData(): Promise<{
       if (Array.isArray(backendFields) && backendFields.length > 0) {
         // Map backend fields to dashboard format
         const fields: FieldDashboardData[] = backendFields.map((f, idx) => {
-          const matchedMock = MOCK_FIELDS_DASHBOARD[idx % MOCK_FIELDS_DASHBOARD.length];
+          const matchedMock =
+            MOCK_FIELDS_DASHBOARD.find((m) => m.field.field_id === f.field_id) ||
+            MOCK_FIELDS_DASHBOARD[idx % MOCK_FIELDS_DASHBOARD.length];
           return {
             field: {
               ...matchedMock.field,

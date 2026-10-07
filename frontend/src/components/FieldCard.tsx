@@ -139,11 +139,22 @@ export const FieldCard: React.FC<FieldCardProps> = ({ data, onSelectField }) => 
             </span>
           </div>
 
-          {irrigationStatus.recommendedDepthMm && (
-            <span style={{ color: 'var(--text-secondary)', fontFamily: 'var(--font-mono)' }}>
-              +{irrigationStatus.recommendedDepthMm} mm
-            </span>
-          )}
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            {irrigationStatus.recommendedDepthMm ? (
+              <span style={{ color: 'var(--text-primary)', fontFamily: 'var(--font-mono)', fontWeight: 600 }}>
+                +{irrigationStatus.recommendedDepthMm} mm
+                {irrigationStatus.recommendedVolumeLiters ? (
+                  <span style={{ color: 'var(--text-secondary)', fontWeight: 400 }}>
+                    {' '}({(irrigationStatus.recommendedVolumeLiters).toLocaleString()} L • {irrigationStatus.pumpRuntimeHours}h)
+                  </span>
+                ) : null}
+              </span>
+            ) : (
+              <span style={{ color: 'var(--text-muted)', fontSize: '0.72rem' }}>
+                {irrigationStatus.summary || 'Optimal moisture — 0 mm needed'}
+              </span>
+            )}
+          </div>
         </div>
       )}
     </div>
