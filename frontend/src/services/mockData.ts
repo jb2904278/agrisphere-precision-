@@ -271,7 +271,10 @@ export const MOCK_FIELDS_DASHBOARD: FieldDashboardData[] = [
     hourly24hHistory: generate24HourPoints(26.4, 29.8, 32.1),
     irrigationStatus: {
       action: 'DO_NOT_IRRIGATE',
-      summary: 'Root zone moisture (29.8%) is optimal. No irrigation required today.',
+      recommendedDepthMm: 0,
+      recommendedVolumeLiters: 0,
+      pumpRuntimeHours: 0,
+      summary: '13.7 mm rain forecast with high confidence. Irrigation suppressed to 0 mm (0 L • Pumps OFF) to prevent waterlogging.',
     },
   },
   {
