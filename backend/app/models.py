@@ -14,6 +14,17 @@ FIXES (Story 1 audit):
     bearer token expire; NULL means "never expires".
   The matching schema change for existing databases is migration 0003.
 
+ADDED (Story 12, Sub-Issue 12.1):
+  - CropSeason / crop_seasons: one row per planting cycle on a field
+    (crop_type, planting_date, expected_harvest_date, status), with a
+    foreign key to fields.field_id.
+  - Unique PARTIAL index ux_crop_seasons_one_active_per_field: a field can
+    have at most ONE season with status 'active'; any number of planned /
+    completed / cancelled seasons are allowed.
+  - CHECK constraints: status must be a known value, and
+    expected_harvest_date must be after planting_date.
+  The matching migration is 0004.
+
 sensor_devices: one row per physical IoT probe, holding a HASH of its bearer
 token (never the raw token) so a leaked database dump doesn't leak live
 credentials.
@@ -22,7 +33,10 @@ telemetry_readings: one row per reading. The composite index on
 (device_id, timestamp DESC) is what Criterion 4 requires — it guarantees
 "latest reading for a device" is a single index seek, not a table scan.
 """
-from sqlalchemy import Column, Integer, String, Float, DateTime, Boolean, Index
+from sqlalchemy import (
+    Column, Integer, String, Float, Date, DateTime, Boolean, Index,
+    ForeignKey, CheckConstraint, text,
+)
 from sqlalchemy.sql import func
 from .database import Base
 
@@ -88,6 +102,48 @@ class Field(Base):
     application_efficiency = Column(Float, nullable=False, default=0.90)  # Distribution uniformity / efficiency
     is_active = Column(Boolean, default=True, nullable=False, index=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+
+CROP_SEASON_STATUSES = ("planned", "active", "completed", "cancelled")
+
+
+class CropSeason(Base):
+    """
+    Sub-Issue 12.1 — Crop planting cycle on a field.
+    planting_date anchors the phenological growth-stage calculation; the
+    single 'active' season per field is the one whose crop drives Kc.
+    """
+    __tablename__ = "crop_seasons"
+
+    id = Column(Integer, primary_key=True, index=True)
+    field_id = Column(String, ForeignKey("fields.field_id"), nullable=False)
+    crop_type = Column(String, nullable=False)
+    planting_date = Column(Date, nullable=False)
+    expected_harvest_date = Column(Date, nullable=False)
+    status = Column(String, nullable=False, default="planned", server_default="planned")
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+    __table_args__ = (
+        CheckConstraint(
+            "status IN (" + ", ".join(f"'{s}'" for s in CROP_SEASON_STATUSES) + ")",
+            name="ck_crop_seasons_status",
+        ),
+        CheckConstraint(
+            "expected_harvest_date > planting_date",
+            name="ck_crop_seasons_harvest_after_planting",
+        ),
+        # At most one active season per field (partial unique index)
+        Index(
+            "ux_crop_seasons_one_active_per_field",
+            "field_id",
+            unique=True,
+            postgresql_where=text("status = 'active'"),
+            sqlite_where=text("status = 'active'"),
+        ),
+        # Season history per field, newest first
+        Index("ix_crop_seasons_field_planting_desc", "field_id", planting_date.desc()),
+    )
 
 
 class WeatherForecast(Base):
