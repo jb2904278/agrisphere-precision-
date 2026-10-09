@@ -1,0 +1,143 @@
+"""
+ADDED (Story 12, Crop Season APIs): endpoint tests for
+POST /fields/{id}/crops, GET /fields/{id}/crops/current and
+GET /fields/{id}/crops/history.
+"""
+import pytest
+
+from app.models import Field
+
+BASE = "/api/v1/fields/field-A/crops"
+
+
+@pytest.fixture
+def field_a(db_session):
+    db_session.add(Field(field_id="field-A", name="North Block", area_hectares=5.0))
+    db_session.commit()
+
+
+def season_body(**overrides):
+    body = {
+        "crop_type": "corn",
+        "planting_date": "2026-05-01",
+        "expected_harvest_date": "2026-09-15",
+        "status": "active",
+    }
+    body.update(overrides)
+    return body
+
+
+# --- POST /fields/{id}/crops ------------------------------------------------
+def test_create_season_returns_201(client, field_a):
+    resp = client.post(BASE, json=season_body())
+    assert resp.status_code == 201
+    body = resp.json()
+    assert body["field_id"] == "field-A"
+    assert body["crop_type"] == "corn"
+    assert body["planting_date"] == "2026-05-01"
+    assert body["status"] == "active"
+    assert isinstance(body["id"], int)
+
+
+def test_status_defaults_to_planned(client, field_a):
+    body = season_body()
+    del body["status"]
+    resp = client.post(BASE, json=body)
+    assert resp.status_code == 201
+    assert resp.json()["status"] == "planned"
+
+
+def test_crop_type_is_normalised(client, field_a):
+    resp = client.post(BASE, json=season_body(crop_type="  Wheat "))
+    assert resp.status_code == 201
+    assert resp.json()["crop_type"] == "wheat"
+
+
+def test_unknown_field_returns_404(client):
+    resp = client.post("/api/v1/fields/no-such-field/crops", json=season_body())
+    assert resp.status_code == 404
+
+
+def test_second_active_season_returns_409(client, field_a):
+    assert client.post(BASE, json=season_body()).status_code == 201
+    resp = client.post(BASE, json=season_body(crop_type="wheat"))
+    assert resp.status_code == 409
+
+
+def test_planned_season_allowed_while_one_is_active(client, field_a):
+    assert client.post(BASE, json=season_body()).status_code == 201
+    resp = client.post(BASE, json=season_body(
+        crop_type="wheat", planting_date="2026-10-01",
+        expected_harvest_date="2027-07-01", status="planned",
+    ))
+    assert resp.status_code == 201
+
+
+def test_unsupported_crop_returns_422(client, field_a):
+    resp = client.post(BASE, json=season_body(crop_type="banana"))
+    assert resp.status_code == 422
+    assert "Unsupported crop_type" in resp.text
+
+
+@pytest.mark.parametrize("harvest", ["2026-05-01", "2026-04-01"])
+def test_harvest_not_after_planting_returns_422(client, field_a, harvest):
+    resp = client.post(BASE, json=season_body(expected_harvest_date=harvest))
+    assert resp.status_code == 422
+
+
+@pytest.mark.parametrize("override", [
+    {"status": "growing"},
+    {"planting_date": "not-a-date"},
+    {"unexpected_key": 1},
+])
+def test_invalid_body_returns_422(client, field_a, override):
+    assert client.post(BASE, json=season_body(**override)).status_code == 422
+
+
+# --- GET /fields/{id}/crops/current -----------------------------------------
+def test_current_returns_active_season(client, field_a):
+    client.post(BASE, json=season_body(
+        status="completed", planting_date="2025-05-01", expected_harvest_date="2025-09-15",
+    ))
+    client.post(BASE, json=season_body(crop_type="soybean"))
+
+    resp = client.get(f"{BASE}/current")
+    assert resp.status_code == 200
+    assert (resp.json()["crop_type"], resp.json()["status"]) == ("soybean", "active")
+
+
+def test_current_without_active_season_returns_404(client, field_a):
+    client.post(BASE, json=season_body(status="planned"))
+    resp = client.get(f"{BASE}/current")
+    assert resp.status_code == 404
+    assert "no active crop season" in resp.json()["detail"]
+
+
+def test_current_for_unknown_field_returns_404(client):
+    assert client.get("/api/v1/fields/no-such-field/crops/current").status_code == 404
+
+
+# --- GET /fields/{id}/crops/history -----------------------------------------
+def test_history_lists_seasons_newest_first(client, field_a):
+    for crop, planted, harvest, status in [
+        ("wheat", "2024-10-01", "2025-07-01", "completed"),
+        ("corn", "2026-05-01", "2026-09-15", "active"),
+        ("soybean", "2025-05-01", "2025-09-15", "completed"),
+    ]:
+        assert client.post(BASE, json=season_body(
+            crop_type=crop, planting_date=planted, expected_harvest_date=harvest, status=status,
+        )).status_code == 201
+
+    resp = client.get(f"{BASE}/history")
+    assert resp.status_code == 200
+    assert [s["crop_type"] for s in resp.json()] == ["corn", "soybean", "wheat"]
+
+
+def test_history_empty_for_field_without_seasons(client, field_a):
+    resp = client.get(f"{BASE}/history")
+    assert resp.status_code == 200
+    assert resp.json() == []
+
+
+def test_history_for_unknown_field_returns_404(client):
+    assert client.get("/api/v1/fields/no-such-field/crops/history").status_code == 404

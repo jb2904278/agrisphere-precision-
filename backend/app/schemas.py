@@ -18,10 +18,19 @@ FIXES (Story 1 audit):
     packet or a JSON array of up to 500 packets.
   - [Fix #6] TelemetryBucketOut / TelemetryHistoryOut: response models for
     the history endpoint's hourly/daily rollups.
+
+ADDED (Story 12, Crop Season APIs):
+  - CropSeasonCreate: request body for POST /fields/{id}/crops. crop_type
+    must be a crop in the FAO-56 Kc table (normalised to lowercase),
+    expected_harvest_date must be after planting_date, status defaults to
+    "planned". Invalid input returns 422.
+  - CropSeasonOut: response model for the create / current / history endpoints.
 """
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Annotated, List, Literal, Optional, Union
-from pydantic import AwareDatetime, BaseModel, Field, ConfigDict, field_validator
+from pydantic import AwareDatetime, BaseModel, Field, ConfigDict, field_validator, model_validator
+
+from .services.recommendation_engine import FAO56_CROP_COEFFICIENTS
 
 MAX_INGEST_BATCH = 500
 
@@ -173,4 +182,48 @@ class BatchScoringResponse(BaseModel):
     do_not_irrigate_count: int
     duration_seconds: float
     timestamp: datetime
+
+
+# ============================================================================
+# Story 12 — Crop Season Schemas
+# ============================================================================
+
+CropSeasonStatus = Literal["planned", "active", "completed", "cancelled"]
+
+
+class CropSeasonCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    crop_type: str = Field(..., description="Crop with FAO-56 Kc values, e.g. corn, wheat, tomato")
+    planting_date: date
+    expected_harvest_date: date
+    status: CropSeasonStatus = "planned"
+
+    @field_validator("crop_type")
+    @classmethod
+    def _known_crop(cls, v: str) -> str:
+        crop = v.strip().lower()
+        if crop not in FAO56_CROP_COEFFICIENTS:
+            supported = ", ".join(sorted(FAO56_CROP_COEFFICIENTS))
+            raise ValueError(f"Unsupported crop_type '{v}'. Supported: {supported}")
+        return crop
+
+    @model_validator(mode="after")
+    def _harvest_after_planting(self):
+        if self.expected_harvest_date <= self.planting_date:
+            raise ValueError("expected_harvest_date must be after planting_date")
+        return self
+
+
+class CropSeasonOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    field_id: str
+    crop_type: str
+    planting_date: date
+    expected_harvest_date: date
+    status: CropSeasonStatus
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
 

@@ -7,11 +7,19 @@ FIXES (Story 1 audit):
   - [Fix #5] get_history: optional start/end timestamp range filters.
   - [Fix #6] get_history_buckets: hourly/daily rollups computed in SQL
     (date_trunc on Postgres, strftime on the SQLite dev/test fallback).
+
+ADDED (Story 12, Crop Season APIs):
+  - create_crop_season: inserts a season; raises ActiveSeasonConflict if the
+    field already has an active season. Checked up front for a clear error,
+    and also caught from the unique partial index in case two requests race.
+  - get_active_crop_season / list_crop_seasons: current season and full
+    season history (newest planting first).
 """
 from datetime import datetime, timezone
 from typing import List, Optional
 
 from sqlalchemy import func, literal_column
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from . import models, schemas
 
@@ -182,4 +190,47 @@ def get_latest_recommendation(db: Session, field_id: str):
         .order_by(models.IrrigationRecommendation.timestamp.desc())
         .first()
     )
+
+
+# ============================================================================
+# Story 12 — Crop Season CRUD
+# ============================================================================
+
+class ActiveSeasonConflict(Exception):
+    """The field already has an active crop season."""
+
+
+def get_active_crop_season(db: Session, field_id: str) -> Optional[models.CropSeason]:
+    return (
+        db.query(models.CropSeason)
+        .filter(models.CropSeason.field_id == field_id, models.CropSeason.status == "active")
+        .first()
+    )
+
+
+def list_crop_seasons(db: Session, field_id: str) -> List[models.CropSeason]:
+    return (
+        db.query(models.CropSeason)
+        .filter(models.CropSeason.field_id == field_id)
+        .order_by(models.CropSeason.planting_date.desc(), models.CropSeason.id.desc())
+        .all()
+    )
+
+
+def create_crop_season(db: Session, field_id: str, season_in: schemas.CropSeasonCreate) -> models.CropSeason:
+    if season_in.status == "active" and get_active_crop_season(db, field_id) is not None:
+        raise ActiveSeasonConflict(field_id)
+
+    season = models.CropSeason(field_id=field_id, **season_in.model_dump())
+    db.add(season)
+    try:
+        db.commit()
+    except IntegrityError:
+        # Another request activated a season between our check and insert
+        db.rollback()
+        if season_in.status == "active":
+            raise ActiveSeasonConflict(field_id)
+        raise
+    db.refresh(season)
+    return season
 
