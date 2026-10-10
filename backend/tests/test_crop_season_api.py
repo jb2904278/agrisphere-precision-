@@ -2,6 +2,11 @@
 ADDED (Story 12, Crop Season APIs): endpoint tests for
 POST /fields/{id}/crops, GET /fields/{id}/crops/current and
 GET /fields/{id}/crops/history.
+
+FIXES (Story 12):
+  - [Harvest with yield] Completed seasons are now created by posting an
+    active season and harvesting it (POST can't create "completed" directly
+    any more — tested as a 422).
 """
 import pytest
 
@@ -25,6 +30,19 @@ def season_body(**overrides):
     }
     body.update(overrides)
     return body
+
+
+def completed_season(client, crop, planted, expected, yield_t_ha=8.0):
+    """Create an active season and harvest it on its expected date."""
+    created = client.post(BASE, json=season_body(
+        crop_type=crop, planting_date=planted, expected_harvest_date=expected, status="active",
+    ))
+    assert created.status_code == 201, created.text
+    resp = client.post(f"{BASE}/{created.json()['id']}/harvest", json={
+        "actual_harvest_date": expected, "final_yield_t_per_ha": yield_t_ha,
+    })
+    assert resp.status_code == 200, resp.text
+    return resp.json()
 
 
 # --- POST /fields/{id}/crops ------------------------------------------------
@@ -87,6 +105,8 @@ def test_harvest_not_after_planting_returns_422(client, field_a, harvest):
 
 @pytest.mark.parametrize("override", [
     {"status": "growing"},
+    {"status": "completed"},   # only reachable through the harvest endpoint
+    {"status": "cancelled"},
     {"planting_date": "not-a-date"},
     {"unexpected_key": 1},
 ])
@@ -96,9 +116,7 @@ def test_invalid_body_returns_422(client, field_a, override):
 
 # --- GET /fields/{id}/crops/current -----------------------------------------
 def test_current_returns_active_season(client, field_a):
-    client.post(BASE, json=season_body(
-        status="completed", planting_date="2025-05-01", expected_harvest_date="2025-09-15",
-    ))
+    completed_season(client, "corn", "2025-05-01", "2025-09-15")
     client.post(BASE, json=season_body(crop_type="soybean"))
 
     resp = client.get(f"{BASE}/current")
@@ -119,14 +137,9 @@ def test_current_for_unknown_field_returns_404(client):
 
 # --- GET /fields/{id}/crops/history -----------------------------------------
 def test_history_lists_seasons_newest_first(client, field_a):
-    for crop, planted, harvest, status in [
-        ("wheat", "2024-10-01", "2025-07-01", "completed"),
-        ("corn", "2026-05-01", "2026-09-15", "active"),
-        ("soybean", "2025-05-01", "2025-09-15", "completed"),
-    ]:
-        assert client.post(BASE, json=season_body(
-            crop_type=crop, planting_date=planted, expected_harvest_date=harvest, status=status,
-        )).status_code == 201
+    completed_season(client, "wheat", "2024-10-01", "2025-07-01")
+    completed_season(client, "soybean", "2025-05-01", "2025-09-15")
+    assert client.post(BASE, json=season_body(crop_type="corn")).status_code == 201
 
     resp = client.get(f"{BASE}/history")
     assert resp.status_code == 200

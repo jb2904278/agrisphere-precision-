@@ -16,6 +16,15 @@ ADDED (Story 12, Sub-Issue 12.4 — Crop Cycle Tests):
     status, e.g. active -> completed at harvest. 200 on success, 404 if the
     field or season doesn't exist, 409 for a disallowed transition or when
     activating while another season is active.
+
+FIXES (Story 12):
+  - [Harvest with yield] POST /api/v1/fields/{field_id}/crops/{season_id}/harvest:
+    marks an active season as harvested (status -> completed) with
+    actual_harvest_date and final_yield_t_per_ha. 200 on success, 404 for an
+    unknown field/season, 409 if the season isn't active, 422 for a harvest
+    date on/before planting or in the future, or a yield outside 0-200 t/ha.
+  - PATCH to "completed" now returns 409 pointing to the harvest endpoint,
+    so a season can't be completed without its yield.
 """
 from typing import List
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -33,6 +42,17 @@ def _require_field(field_id: str, db: Session) -> None:
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Field '{field_id}' not found.",
         )
+
+
+def _require_season(field_id: str, season_id: int, db: Session):
+    _require_field(field_id, db)
+    season = crud.get_crop_season(db, field_id, season_id)
+    if season is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Crop season {season_id} not found for field '{field_id}'.",
+        )
+    return season
 
 
 @router.post(
@@ -85,7 +105,7 @@ def get_crop_season_history(field_id: str, db: Session = Depends(get_db)):
     "/{season_id}",
     response_model=schemas.CropSeasonOut,
     status_code=status.HTTP_200_OK,
-    summary="Change a crop season's status (e.g. complete it at harvest)",
+    summary="Change a crop season's status (activate or cancel)",
 )
 def update_crop_season_status(
     field_id: str,
@@ -93,14 +113,14 @@ def update_crop_season_status(
     update: schemas.CropSeasonStatusUpdate,
     db: Session = Depends(get_db),
 ):
-    _require_field(field_id, db)
-    season = crud.get_crop_season(db, field_id, season_id)
-    if season is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Crop season {season_id} not found for field '{field_id}'.",
-        )
+    season = _require_season(field_id, season_id, db)
     current_status = season.status
+    if update.status == "completed":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Use POST /api/v1/fields/{field_id}/crops/{season_id}/harvest "
+                   "to complete a season with its harvest date and yield.",
+        )
     try:
         return crud.update_crop_season_status(db, season, update.status)
     except crud.InvalidSeasonTransition:
@@ -114,3 +134,28 @@ def update_crop_season_status(
             detail=f"Field '{field_id}' already has an active crop season. "
                    "Complete or cancel it before activating another.",
         )
+
+
+@router.post(
+    "/{season_id}/harvest",
+    response_model=schemas.CropSeasonOut,
+    status_code=status.HTTP_200_OK,
+    summary="Mark an active crop season as harvested, recording date and final yield",
+)
+def harvest_crop_season(
+    field_id: str,
+    season_id: int,
+    harvest_in: schemas.CropSeasonHarvest,
+    db: Session = Depends(get_db),
+):
+    season = _require_season(field_id, season_id, db)
+    current_status = season.status
+    try:
+        return crud.harvest_crop_season(db, season, harvest_in)
+    except crud.InvalidSeasonTransition:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Only an active season can be harvested; this season is '{current_status}'.",
+        )
+    except crud.InvalidHarvestDate as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))

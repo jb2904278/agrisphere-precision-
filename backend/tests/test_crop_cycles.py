@@ -7,6 +7,12 @@ ADDED (Story 12, Sub-Issue 12.4 — Backend Tests for Crop Cycles & Stage Calcul
   3. Harvest completion transitions — active -> completed lifecycle, final
      states, freeing the field for the next season, and stage calculation
      before / during / after the season.
+
+FIXES (Story 12):
+  - [Harvest with yield] Seasons are now completed through
+    POST .../crops/{season_id}/harvest (actual date + final yield) instead of
+    PATCH; PATCH to "completed" is tested as a 409. Default season dates are
+    relative to today, because a harvest date can't be in the future.
 """
 import concurrent.futures
 from datetime import date, timedelta
@@ -18,6 +24,11 @@ from app.models import CropSeason, Field
 from app.services.crop_phenology import compute_growth_stage
 
 BASE = "/api/v1/fields/field-A/crops"
+
+# A season that has just finished: harvest dates up to today are valid.
+TODAY = date.today()
+PLANTED = TODAY - timedelta(days=150)
+EXPECTED_HARVEST = TODAY - timedelta(days=1)
 
 
 @pytest.fixture
@@ -32,8 +43,8 @@ def fields(db_session):
 def body(**overrides):
     b = {
         "crop_type": "corn",
-        "planting_date": "2026-05-01",
-        "expected_harvest_date": "2026-09-28",
+        "planting_date": PLANTED.isoformat(),
+        "expected_harvest_date": EXPECTED_HARVEST.isoformat(),
         "status": "active",
     }
     b.update(overrides)
@@ -48,6 +59,23 @@ def create(client, base=BASE, **overrides):
 
 def set_status(client, season_id, new_status, base=BASE):
     return client.patch(f"{base}/{season_id}", json={"status": new_status})
+
+
+def harvest(client, season_id, base=BASE, actual=EXPECTED_HARVEST, yield_t_ha=9.8):
+    return client.post(
+        f"{base}/{season_id}/harvest",
+        json={"actual_harvest_date": actual.isoformat(), "final_yield_t_per_ha": yield_t_ha},
+    )
+
+
+def create_with_status(client, status):
+    """Seasons can only be created planned/active; reach the others via the API."""
+    if status in ("planned", "active"):
+        return create(client, status=status)
+    season = create(client, status="active" if status == "completed" else "planned")
+    resp = harvest(client, season["id"]) if status == "completed" else set_status(client, season["id"], "cancelled")
+    assert resp.status_code == 200, resp.text
+    return resp.json()
 
 
 # ============================================================================
@@ -66,7 +94,8 @@ def test_api_rejects_harvest_not_after_planting(client, fields, planting, harves
 
 
 def test_api_accepts_one_day_season(client, fields):
-    assert client.post(BASE, json=body(expected_harvest_date="2026-05-02")).status_code == 201
+    resp = client.post(BASE, json=body(planting_date="2026-05-01", expected_harvest_date="2026-05-02"))
+    assert resp.status_code == 201
 
 
 @pytest.mark.parametrize("override", [
@@ -87,7 +116,7 @@ def test_api_rejects_missing_dates(client, fields, missing):
 
 
 def test_rejected_dates_store_nothing(client, fields):
-    client.post(BASE, json=body(expected_harvest_date="2026-04-01"))
+    client.post(BASE, json=body(planting_date="2026-05-01", expected_harvest_date="2026-04-01"))
     assert client.get(f"{BASE}/history").json() == []
 
 
@@ -138,7 +167,7 @@ def test_active_seasons_on_different_fields_do_not_conflict(client, fields):
 
 def test_concurrent_activations_allow_exactly_one(client, fields):
     def post(i):
-        return client.post(BASE, json=body(planting_date=f"2026-05-{i + 1:02d}")).status_code
+        return client.post(BASE, json=body(planting_date=(PLANTED + timedelta(days=i)).isoformat())).status_code
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=10) as pool:
         codes = list(pool.map(post, range(10)))
@@ -153,19 +182,83 @@ def test_concurrent_activations_allow_exactly_one(client, fields):
 # 3. Harvest completion transitions
 # ============================================================================
 
-def test_completing_active_season_at_harvest(client, fields):
+def test_harvest_marks_season_completed_and_records_yield(client, fields):
     season = create(client)
-    resp = set_status(client, season["id"], "completed")
+    resp = harvest(client, season["id"], actual=TODAY - timedelta(days=3), yield_t_ha=10.4)
 
     assert resp.status_code == 200
-    assert resp.json()["status"] == "completed"
+    body_ = resp.json()
+    assert body_["status"] == "completed"
+    assert body_["actual_harvest_date"] == (TODAY - timedelta(days=3)).isoformat()
+    assert body_["final_yield_t_per_ha"] == 10.4
     assert client.get(f"{BASE}/current").status_code == 404   # no active season now
-    assert client.get(f"{BASE}/history").json()[0]["status"] == "completed"
+
+    stored = client.get(f"{BASE}/history").json()[0]
+    assert (stored["status"], stored["final_yield_t_per_ha"]) == ("completed", 10.4)
+
+
+def test_harvest_on_planned_season_returns_409(client, fields):
+    season = create(client, status="planned")   # never active -> nothing to harvest
+    assert harvest(client, season["id"]).status_code == 409
+
+
+@pytest.mark.parametrize("status", ["completed", "cancelled"])
+def test_harvest_on_finished_season_returns_409(client, fields, status):
+    season = create_with_status(client, status)
+    resp = harvest(client, season["id"], yield_t_ha=1.0)
+    assert resp.status_code == 409
+    assert client.get(f"{BASE}/history").json()[0]["status"] == status
+
+
+@pytest.mark.parametrize("actual", [PLANTED, PLANTED - timedelta(days=10)])
+def test_harvest_on_or_before_planting_returns_422(client, fields, actual):
+    season = create(client)
+    resp = harvest(client, season["id"], actual=actual)
+    assert resp.status_code == 422
+    assert client.get(f"{BASE}/current").json()["status"] == "active"   # unchanged
+
+
+def test_harvest_in_future_returns_422(client, fields):
+    season = create(client)
+    assert harvest(client, season["id"], actual=TODAY + timedelta(days=1)).status_code == 422
+
+
+@pytest.mark.parametrize("yield_t_ha", [-0.1, 200.1])
+def test_harvest_with_impossible_yield_returns_422(client, fields, yield_t_ha):
+    season = create(client)
+    assert harvest(client, season["id"], yield_t_ha=yield_t_ha).status_code == 422
+
+
+def test_harvest_with_zero_yield_is_allowed(client, fields):
+    season = create(client)   # e.g. crop failure
+    assert harvest(client, season["id"], yield_t_ha=0).json()["final_yield_t_per_ha"] == 0
+
+
+@pytest.mark.parametrize("missing", ["actual_harvest_date", "final_yield_t_per_ha"])
+def test_harvest_missing_field_returns_422(client, fields, missing):
+    season = create(client)
+    payload = {"actual_harvest_date": TODAY.isoformat(), "final_yield_t_per_ha": 9.8}
+    del payload[missing]
+    assert client.post(f"{BASE}/{season['id']}/harvest", json=payload).status_code == 422
+
+
+def test_harvest_may_differ_from_expected_date(client, fields):
+    season = create(client)   # expected harvest was yesterday; harvested today
+    resp = harvest(client, season["id"], actual=TODAY)
+    assert resp.json()["actual_harvest_date"] == TODAY.isoformat()
+    assert resp.json()["expected_harvest_date"] == EXPECTED_HARVEST.isoformat()
+
+
+def test_patch_to_completed_returns_409_pointing_to_harvest(client, fields):
+    season = create(client)
+    resp = set_status(client, season["id"], "completed")
+    assert resp.status_code == 409
+    assert "/harvest" in resp.json()["detail"]
 
 
 def test_completion_frees_field_for_next_season(client, fields):
     first = create(client)
-    set_status(client, first["id"], "completed")
+    harvest(client, first["id"])
 
     nxt = create(client, crop_type="wheat", planting_date="2026-10-01", expected_harvest_date="2027-07-01")
     assert client.get(f"{BASE}/current").json()["id"] == nxt["id"]
@@ -175,7 +268,7 @@ def test_planned_season_can_be_activated_after_previous_completes(client, fields
     first = create(client)
     planned = create(client, crop_type="soybean", planting_date="2027-05-01",
                      expected_harvest_date="2027-09-15", status="planned")
-    set_status(client, first["id"], "completed")
+    harvest(client, first["id"])
 
     assert set_status(client, planned["id"], "active").status_code == 200
     assert client.get(f"{BASE}/current").json()["crop_type"] == "soybean"
@@ -184,17 +277,16 @@ def test_planned_season_can_be_activated_after_previous_completes(client, fields
 def test_full_lifecycle_planned_active_completed(client, fields):
     season = create(client, status="planned")
     assert set_status(client, season["id"], "active").json()["status"] == "active"
-    assert set_status(client, season["id"], "completed").json()["status"] == "completed"
+    assert harvest(client, season["id"]).json()["status"] == "completed"
 
 
 @pytest.mark.parametrize("start, target", [
     ("planned", "active"),
     ("planned", "cancelled"),
-    ("active", "completed"),
     ("active", "cancelled"),
 ])
 def test_allowed_transitions(client, fields, start, target):
-    season = create(client, status=start)
+    season = create_with_status(client, start)
     assert set_status(client, season["id"], target).status_code == 200
 
 
@@ -203,6 +295,7 @@ def test_allowed_transitions(client, fields, start, target):
     ("planned", "planned"),
     ("active", "planned"),
     ("active", "active"),
+    ("active", "completed"),      # must go through /harvest to record yield
     ("completed", "active"),      # a harvested season can't be reopened
     ("completed", "planned"),
     ("completed", "cancelled"),
@@ -210,19 +303,27 @@ def test_allowed_transitions(client, fields, start, target):
     ("cancelled", "completed"),
 ])
 def test_disallowed_transitions_return_409(client, fields, start, target):
-    season = create(client, status=start)
+    season = create_with_status(client, start)
     resp = set_status(client, season["id"], target)
     assert resp.status_code == 409
     assert client.get(f"{BASE}/history").json()[0]["status"] == start   # unchanged
 
 
-def test_transition_for_unknown_season_returns_404(client, fields):
-    assert set_status(client, 9999, "completed").status_code == 404
+@pytest.mark.parametrize("action", [
+    lambda c, sid, base: set_status(c, sid, "cancelled", base=base),
+    lambda c, sid, base: harvest(c, sid, base=base),
+])
+def test_unknown_season_returns_404(client, fields, action):
+    assert action(client, 9999, BASE).status_code == 404
 
 
-def test_transition_for_season_of_another_field_returns_404(client, fields):
+@pytest.mark.parametrize("action", [
+    lambda c, sid, base: set_status(c, sid, "cancelled", base=base),
+    lambda c, sid, base: harvest(c, sid, base=base),
+])
+def test_season_of_another_field_returns_404(client, fields, action):
     other = create(client, base="/api/v1/fields/field-B/crops")
-    assert set_status(client, other["id"], "completed").status_code == 404
+    assert action(client, other["id"], BASE).status_code == 404
 
 
 def test_transition_with_invalid_status_returns_422(client, fields):

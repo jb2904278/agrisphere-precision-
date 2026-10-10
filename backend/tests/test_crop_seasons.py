@@ -3,6 +3,12 @@ ADDED (Story 12, Sub-Issue 12.1): schema tests for crop_seasons.
   - Only one 'active' season per field (unique partial index), while any
     number of planned/completed/cancelled seasons are allowed.
   - Foreign key to fields, status CHECK, and harvest-after-planting CHECK.
+
+FIXES (Story 12):
+  - [Harvest with yield] Completed rows now carry actual_harvest_date and
+    final_yield_t_per_ha. New tests for the harvest CHECKs: a completed
+    season must have both values, yield can't be negative, and the actual
+    harvest must be after planting.
 """
 from datetime import date
 
@@ -22,12 +28,16 @@ def two_fields(db_session):
 
 
 def season(field_id="field-A", status="active", planted=date(2026, 5, 1), harvest=date(2026, 9, 15), crop="corn"):
+    completed = status == "completed"
     return CropSeason(
         field_id=field_id,
         crop_type=crop,
         planting_date=planted,
         expected_harvest_date=harvest,
         status=status,
+        # a completed season must record its harvest
+        actual_harvest_date=harvest if completed else None,
+        final_yield_t_per_ha=9.5 if completed else None,
     )
 
 
@@ -70,6 +80,8 @@ def test_new_season_can_be_activated_after_previous_completes(db_session, two_fi
     db_session.commit()
 
     first.status = "completed"
+    first.actual_harvest_date = date(2026, 9, 20)
+    first.final_yield_t_per_ha = 10.1
     db_session.add(season(crop="wheat", planted=date(2026, 10, 1), harvest=date(2027, 7, 1)))
     db_session.commit()
 
@@ -103,3 +115,33 @@ def test_status_defaults_to_planned(db_session, two_fields):
     ))
     db_session.commit()
     assert db_session.query(CropSeason).one().status == "planned"
+
+
+@pytest.mark.parametrize("actual, yield_t_ha", [
+    (None, None),
+    (date(2026, 9, 15), None),    # date without yield
+    (None, 9.5),                  # yield without date
+])
+def test_completed_season_without_harvest_data_is_rejected(db_session, two_fields, actual, yield_t_ha):
+    s = season(status="active")
+    s.status, s.actual_harvest_date, s.final_yield_t_per_ha = "completed", actual, yield_t_ha
+    db_session.add(s)
+    with pytest.raises(IntegrityError):
+        db_session.commit()
+
+
+def test_negative_yield_is_rejected(db_session, two_fields):
+    s = season(status="completed")
+    s.final_yield_t_per_ha = -1.0
+    db_session.add(s)
+    with pytest.raises(IntegrityError):
+        db_session.commit()
+
+
+@pytest.mark.parametrize("actual", [date(2026, 5, 1), date(2026, 4, 1)])
+def test_actual_harvest_not_after_planting_is_rejected(db_session, two_fields, actual):
+    s = season(status="completed")
+    s.actual_harvest_date = actual
+    db_session.add(s)
+    with pytest.raises(IntegrityError):
+        db_session.commit()

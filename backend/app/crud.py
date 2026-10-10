@@ -22,6 +22,14 @@ ADDED (Story 12, Sub-Issue 12.4 — Crop Cycle Tests):
     ActiveSeasonConflict when activating while another season is active.
     Needed so harvest-completion transitions can be tested.
   - get_crop_season: one season by id, scoped to its field.
+
+FIXES (Story 12):
+  - [Harvest with yield] harvest_crop_season: active -> completed, recording
+    actual_harvest_date and final_yield_t_per_ha. Only an active season can be
+    harvested (InvalidSeasonTransition otherwise); the harvest date must be
+    after planting (InvalidHarvestDate).
+  - update_crop_season_status no longer allows active -> completed: completion
+    goes through harvest_crop_season so the yield is always recorded.
 """
 from datetime import datetime, timezone
 from typing import List, Optional
@@ -247,9 +255,11 @@ class InvalidSeasonTransition(Exception):
     """The requested status change isn't allowed from the season's current status."""
 
 
+# Status changes allowed via update_crop_season_status. active -> completed is
+# done by harvest_crop_season instead, so the harvest data is always recorded.
 ALLOWED_SEASON_TRANSITIONS = {
     "planned": {"active", "cancelled"},
-    "active": {"completed", "cancelled"},
+    "active": {"cancelled"},
     "completed": set(),
     "cancelled": set(),
 }
@@ -276,6 +286,28 @@ def update_crop_season_status(db: Session, season: models.CropSeason, new_status
         # Another request activated a season between our check and update
         db.rollback()
         raise ActiveSeasonConflict(season.field_id)
+    db.refresh(season)
+    return season
+
+
+class InvalidHarvestDate(Exception):
+    """actual_harvest_date is not after the season's planting_date."""
+
+
+def harvest_crop_season(
+    db: Session, season: models.CropSeason, harvest_in: schemas.CropSeasonHarvest
+) -> models.CropSeason:
+    if season.status != "active":
+        raise InvalidSeasonTransition(f"{season.status} -> completed")
+    if harvest_in.actual_harvest_date <= season.planting_date:
+        raise InvalidHarvestDate(
+            f"actual_harvest_date must be after planting_date ({season.planting_date})"
+        )
+
+    season.status = "completed"
+    season.actual_harvest_date = harvest_in.actual_harvest_date
+    season.final_yield_t_per_ha = harvest_in.final_yield_t_per_ha
+    db.commit()
     db.refresh(season)
     return season
 

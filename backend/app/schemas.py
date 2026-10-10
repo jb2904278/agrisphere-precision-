@@ -34,6 +34,15 @@ ADDED (Story 12, Sub-Issue 12.3 — Phenological Stage & Dynamic Kc Calculator S
 ADDED (Story 12, Sub-Issue 12.4 — Crop Cycle Tests):
   - CropSeasonStatusUpdate: request body for PATCH /fields/{id}/crops/{season_id}
     (status change, e.g. active -> completed at harvest).
+
+FIXES (Story 12):
+  - [Harvest with yield] CropSeasonHarvest: body for
+    POST /fields/{id}/crops/{season_id}/harvest — actual_harvest_date (not in
+    the future) and final_yield_t_per_ha (0-200 t/ha).
+  - CropSeasonOut now includes actual_harvest_date and final_yield_t_per_ha.
+  - CropSeasonCreate.status only accepts "planned" or "active": a season can
+    only become "completed" through the harvest endpoint, so a completed
+    season always has its harvest date and yield.
 """
 from datetime import date, datetime, timezone
 from typing import Annotated, List, Literal, Optional, Union
@@ -206,7 +215,7 @@ class CropSeasonCreate(BaseModel):
     crop_type: str = Field(..., description="Crop with FAO-56 Kc values, e.g. corn, wheat, tomato")
     planting_date: date
     expected_harvest_date: date
-    status: CropSeasonStatus = "planned"
+    status: Literal["planned", "active"] = "planned"
 
     @field_validator("crop_type")
     @classmethod
@@ -230,6 +239,20 @@ class CropSeasonStatusUpdate(BaseModel):
     status: CropSeasonStatus
 
 
+class CropSeasonHarvest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    actual_harvest_date: date
+    final_yield_t_per_ha: float = Field(..., ge=0, le=200, description="Final yield in tonnes per hectare")
+
+    @field_validator("actual_harvest_date")
+    @classmethod
+    def _not_in_future(cls, v: date) -> date:
+        if v > date.today():
+            raise ValueError("actual_harvest_date cannot be in the future")
+        return v
+
+
 class CropSeasonOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -239,6 +262,8 @@ class CropSeasonOut(BaseModel):
     planting_date: date
     expected_harvest_date: date
     status: CropSeasonStatus
+    actual_harvest_date: Optional[date] = None
+    final_yield_t_per_ha: Optional[float] = None
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
 

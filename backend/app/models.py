@@ -25,6 +25,11 @@ ADDED (Story 12, Sub-Issue 12.1):
     expected_harvest_date must be after planting_date.
   The matching migration is 0004.
 
+FIXES (Story 12):
+  - [Harvest with yield] crop_seasons.actual_harvest_date and
+    final_yield_t_per_ha (tonnes per hectare). CHECKs: yield >= 0, actual
+    harvest after planting, and a 'completed' season must have both values. The matching migration is 0005.
+
 sensor_devices: one row per physical IoT probe, holding a HASH of its bearer
 token (never the raw token) so a leaked database dump doesn't leak live
 credentials.
@@ -121,6 +126,9 @@ class CropSeason(Base):
     planting_date = Column(Date, nullable=False)
     expected_harvest_date = Column(Date, nullable=False)
     status = Column(String, nullable=False, default="planned", server_default="planned")
+    # Filled in when the season is harvested (status -> completed)
+    actual_harvest_date = Column(Date, nullable=True)
+    final_yield_t_per_ha = Column(Float, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
@@ -132,6 +140,19 @@ class CropSeason(Base):
         CheckConstraint(
             "expected_harvest_date > planting_date",
             name="ck_crop_seasons_harvest_after_planting",
+        ),
+        CheckConstraint(
+            "final_yield_t_per_ha IS NULL OR final_yield_t_per_ha >= 0",
+            name="ck_crop_seasons_yield_non_negative",
+        ),
+        CheckConstraint(
+            "actual_harvest_date IS NULL OR actual_harvest_date > planting_date",
+            name="ck_crop_seasons_actual_harvest_after_planting",
+        ),
+        CheckConstraint(
+            "status <> 'completed' OR "
+            "(actual_harvest_date IS NOT NULL AND final_yield_t_per_ha IS NOT NULL)",
+            name="ck_crop_seasons_completed_has_harvest",
         ),
         # At most one active season per field (partial unique index)
         Index(
