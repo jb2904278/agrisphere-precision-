@@ -25,12 +25,17 @@ ADDED (Story 12, Crop Season APIs):
     expected_harvest_date must be after planting_date, status defaults to
     "planned". Invalid input returns 422.
   - CropSeasonOut: response model for the create / current / history endpoints.
+
+ADDED (Story 12, Sub-Issue 12.3 — Phenological Stage & Dynamic Kc Calculator Service):
+  - CropSeasonCreate.crop_type is now validated against the phenology
+    service's FAO56_KC_PROFILES (Kc values + stage lengths), since a season
+    needs stage lengths to compute its growth stage. Same crop list as before.
 """
 from datetime import date, datetime, timezone
 from typing import Annotated, List, Literal, Optional, Union
 from pydantic import AwareDatetime, BaseModel, Field, ConfigDict, field_validator, model_validator
 
-from .services.recommendation_engine import FAO56_CROP_COEFFICIENTS
+from .services.crop_phenology import FAO56_KC_PROFILES
 
 MAX_INGEST_BATCH = 500
 
@@ -203,8 +208,8 @@ class CropSeasonCreate(BaseModel):
     @classmethod
     def _known_crop(cls, v: str) -> str:
         crop = v.strip().lower()
-        if crop not in FAO56_CROP_COEFFICIENTS:
-            supported = ", ".join(sorted(FAO56_CROP_COEFFICIENTS))
+        if crop not in FAO56_KC_PROFILES:
+            supported = ", ".join(sorted(FAO56_KC_PROFILES))
             raise ValueError(f"Unsupported crop_type '{v}'. Supported: {supported}")
         return crop
 
