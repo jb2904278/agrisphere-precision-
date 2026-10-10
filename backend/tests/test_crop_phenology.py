@@ -8,6 +8,9 @@ FIXES (Story 12):
   - [Growth stage labels] Each stage carries its display label ("Initial",
     "Crop Development", "Mid-Season", "Late Season", plus "Pre-Planting" /
     "Post-Harvest" outside the season).
+  - [Corn mid-season at day 60] Corn reference season is now 140 days
+    (25/35/50/30). test_corn_reaches_mid_season_at_day_60 covers the testing
+    criterion; the other corn day/Kc expectations were recalculated.
 """
 from datetime import date, timedelta
 
@@ -22,26 +25,35 @@ from app.services.crop_phenology import (
 )
 from app.services.recommendation_engine import FAO56_CROP_COEFFICIENTS
 
-# Corn reference season is exactly 150 days: initial 0-30, development 30-70,
-# mid-season 70-120, late season 120-150.
+# Corn reference season is exactly 140 days: initial 0-25, development 25-60,
+# mid-season 60-110, late season 110-140.
 PLANTED = date(2026, 5, 1)
-HARVEST = PLANTED + timedelta(days=150)
+HARVEST = PLANTED + timedelta(days=140)
 
 
 def corn_on(day: int):
     return compute_growth_stage("corn", PLANTED, HARVEST, PLANTED + timedelta(days=day))
 
 
+# --- Testing criterion: corn transitions to Mid-Season at 60 days -----------
+def test_corn_reaches_mid_season_at_day_60():
+    assert corn_on(59).stage_label == "Crop Development"
+    day_60 = corn_on(60)
+    assert (day_60.stage, day_60.stage_label) == ("mid_season", "Mid-Season")
+    assert day_60.kc == pytest.approx(1.20)
+
+
 @pytest.mark.parametrize("day, stage, kc", [
     (0, "initial", 0.30),          # planting day
-    (15, "initial", 0.30),         # Kc_ini held flat
-    (30, "development", 0.30),     # development starts at Kc_ini
-    (50, "development", 0.75),     # halfway: (0.30 + 1.20) / 2
-    (70, "mid_season", 1.20),      # Kc_mid reached
-    (95, "mid_season", 1.20),      # Kc_mid held flat
-    (120, "late_season", 1.20),    # decline starts from Kc_mid
-    (135, "late_season", 0.90),    # halfway: (1.20 + 0.60) / 2
-    (150, "late_season", 0.60),    # harvest day = Kc_end
+    (12, "initial", 0.30),         # Kc_ini held flat
+    (25, "development", 0.30),     # development starts at Kc_ini
+    (32, "development", 0.48),     # 20% through: 0.30 + 0.2 * (1.20 - 0.30)
+    (53, "development", 1.02),     # 80% through: 0.30 + 0.8 * (1.20 - 0.30)
+    (60, "mid_season", 1.20),      # Kc_mid reached
+    (85, "mid_season", 1.20),      # Kc_mid held flat
+    (110, "late_season", 1.20),    # decline starts from Kc_mid
+    (125, "late_season", 0.90),    # halfway: (1.20 + 0.60) / 2
+    (140, "late_season", 0.60),    # harvest day = Kc_end
 ])
 def test_corn_stage_and_kc_by_day(day, stage, kc):
     result = corn_on(day)
@@ -53,26 +65,27 @@ def test_corn_stage_and_kc_by_day(day, stage, kc):
 @pytest.mark.parametrize("day, label", [
     (-1, "Pre-Planting"),
     (10, "Initial"),
-    (50, "Crop Development"),
+    (40, "Crop Development"),
     (90, "Mid-Season"),
-    (135, "Late Season"),
-    (151, "Post-Harvest"),
+    (125, "Late Season"),
+    (141, "Post-Harvest"),
 ])
 def test_stage_display_labels(day, label):
     assert corn_on(day).stage_label == label
 
 
 def test_stage_progress_through_development():
-    assert corn_on(50).stage_progress == pytest.approx(0.5)
+    assert corn_on(32).stage_progress == pytest.approx(0.2)
 
 
 def test_stage_lengths_scale_to_actual_season():
-    # A 75-day corn season is half the reference: development spans days 15-35
-    harvest = PLANTED + timedelta(days=75)
-    result = compute_growth_stage("corn", PLANTED, harvest, PLANTED + timedelta(days=25))
-    assert result.stage == "development"
-    assert result.kc == pytest.approx(0.75)
-    assert result.season_length_days == 75
+    # A 70-day corn season is half the reference: Mid-Season starts on day 30
+    harvest = PLANTED + timedelta(days=70)
+    assert compute_growth_stage("corn", PLANTED, harvest, PLANTED + timedelta(days=29)).stage == "development"
+    result = compute_growth_stage("corn", PLANTED, harvest, PLANTED + timedelta(days=30))
+    assert result.stage == "mid_season"
+    assert result.kc == pytest.approx(1.20)
+    assert result.season_length_days == 70
 
 
 def test_before_planting_has_no_kc():
@@ -81,7 +94,7 @@ def test_before_planting_has_no_kc():
 
 
 def test_after_harvest_has_no_kc():
-    result = corn_on(151)
+    result = corn_on(141)
     assert (result.stage, result.kc) == ("post_harvest", None)
 
 
@@ -101,7 +114,7 @@ def test_harvest_not_after_planting_raises():
 
 def test_daily_curve_covers_every_day_and_follows_fao_shape():
     curve = daily_kc_curve("corn", PLANTED, HARVEST)
-    assert len(curve) == 151
+    assert len(curve) == 141
     assert curve[0].on_date == PLANTED and curve[-1].on_date == HARVEST
 
     kcs = [r.kc for r in curve]

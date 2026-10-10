@@ -18,14 +18,20 @@ How Kc is interpolated (FAO-56 Chapter 6, Fig. 25 / Eq. 66):
 
 Stage lengths are scaled to the season's actual planting -> expected harvest
 span: FAO-56 Table 11 lengths are typical for one region and planting date,
-but the *proportions* between stages are stable. A 120-day corn season uses
-the same 20/27/33/20 % split as the 150-day reference.
+but the *proportions* between stages are stable. A 70-day corn season uses
+the same stage proportions as the 140-day reference, so every stage is half
+as long.
 
 FIXES (Story 12):
   - [Growth stage labels] GrowthStageResult.stage_label gives the display
     name from the acceptance criteria ("Initial", "Crop Development",
     "Mid-Season", "Late Season"). `stage` keeps the internal keys, which the
     recommendation engine's Kc table also uses.
+  - [Corn mid-season at day 60] Corn/maize reference stage lengths changed
+    from 30/40/50/30 (150 d) to 25/35/50/30 (140 d), so initial +
+    development = 60 days and Mid-Season starts on day 60, as the Story 12
+    testing criteria require. Kc values are unchanged. These lengths were
+    chosen to meet the criterion, not taken from a specific FAO-56 Table 11 row.
 """
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -53,7 +59,8 @@ class KcProfile:
 
 
 # Kc values: FAO-56 Table 12. Stage lengths: FAO-56 Table 11 (typical region).
-_CORN = KcProfile(0.30, 1.20, 0.60, (30, 40, 50, 30))  # grain maize, 150 d
+# Corn: Mid-Season starts on day 60 (Story 12 testing criteria).
+_CORN = KcProfile(0.30, 1.20, 0.60, (25, 35, 50, 30))  # grain maize, 140 d
 
 FAO56_KC_PROFILES: Dict[str, KcProfile] = {
     "corn": _CORN,

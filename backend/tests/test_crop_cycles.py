@@ -13,6 +13,8 @@ FIXES (Story 12):
     POST .../crops/{season_id}/harvest (actual date + final yield) instead of
     PATCH; PATCH to "completed" is tested as a 409. Default season dates are
     relative to today, because a harvest date can't be in the future.
+  - [Corn mid-season at day 60] Stage-progression boundaries updated for the
+    140-day corn reference season (Mid-Season starts on day 60).
 """
 import concurrent.futures
 from datetime import date, timedelta
@@ -336,17 +338,17 @@ def test_transition_with_invalid_status_returns_422(client, fields):
 @pytest.mark.parametrize("day, stage, kc", [
     (-1, "pre_planting", None),
     (0, "initial", 0.30),
-    (29, "initial", 0.30),
-    (30, "development", 0.30),     # boundary: development starts
-    (69, "development", 1.177),    # last development day, just below Kc_mid
-    (70, "mid_season", 1.20),      # boundary: mid-season starts
-    (119, "mid_season", 1.20),
-    (120, "late_season", 1.20),    # boundary: late season starts
-    (150, "late_season", 0.60),    # expected harvest day
-    (151, "post_harvest", None),
+    (24, "initial", 0.30),
+    (25, "development", 0.30),     # boundary: development starts
+    (59, "development", 1.174),    # last development day, just below Kc_mid
+    (60, "mid_season", 1.20),      # boundary: Mid-Season starts at day 60
+    (109, "mid_season", 1.20),
+    (110, "late_season", 1.20),    # boundary: late season starts
+    (140, "late_season", 0.60),    # expected harvest day
+    (141, "post_harvest", None),
 ])
 def test_stage_progression_through_corn_season(day, stage, kc):
     planted = date(2026, 5, 1)
-    result = compute_growth_stage("corn", planted, planted + timedelta(days=150), planted + timedelta(days=day))
+    result = compute_growth_stage("corn", planted, planted + timedelta(days=140), planted + timedelta(days=day))
     assert result.stage == stage
     assert result.kc == (pytest.approx(kc, abs=1e-3) if kc is not None else None)
