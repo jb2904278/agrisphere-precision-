@@ -10,6 +10,12 @@ ADDED (Story 12, Crop Season APIs):
     (404 if the field doesn't exist or has no active season).
   - GET /api/v1/fields/{field_id}/crops/history: every season for the field,
     newest planting first (empty list if none).
+
+ADDED (Story 12, Sub-Issue 12.4 — Crop Cycle Tests):
+  - PATCH /api/v1/fields/{field_id}/crops/{season_id}: change a season's
+    status, e.g. active -> completed at harvest. 200 on success, 404 if the
+    field or season doesn't exist, 409 for a disallowed transition or when
+    activating while another season is active.
 """
 from typing import List
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -73,3 +79,38 @@ def get_current_crop_season(field_id: str, db: Session = Depends(get_db)):
 def get_crop_season_history(field_id: str, db: Session = Depends(get_db)):
     _require_field(field_id, db)
     return crud.list_crop_seasons(db, field_id)
+
+
+@router.patch(
+    "/{season_id}",
+    response_model=schemas.CropSeasonOut,
+    status_code=status.HTTP_200_OK,
+    summary="Change a crop season's status (e.g. complete it at harvest)",
+)
+def update_crop_season_status(
+    field_id: str,
+    season_id: int,
+    update: schemas.CropSeasonStatusUpdate,
+    db: Session = Depends(get_db),
+):
+    _require_field(field_id, db)
+    season = crud.get_crop_season(db, field_id, season_id)
+    if season is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Crop season {season_id} not found for field '{field_id}'.",
+        )
+    current_status = season.status
+    try:
+        return crud.update_crop_season_status(db, season, update.status)
+    except crud.InvalidSeasonTransition:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Cannot change a '{current_status}' season to '{update.status}'.",
+        )
+    except crud.ActiveSeasonConflict:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Field '{field_id}' already has an active crop season. "
+                   "Complete or cancel it before activating another.",
+        )

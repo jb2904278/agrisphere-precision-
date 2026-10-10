@@ -30,6 +30,10 @@ ADDED (Story 12, Sub-Issue 12.3 — Phenological Stage & Dynamic Kc Calculator S
   - CropSeasonCreate.crop_type is now validated against the phenology
     service's FAO56_KC_PROFILES (Kc values + stage lengths), since a season
     needs stage lengths to compute its growth stage. Same crop list as before.
+
+ADDED (Story 12, Sub-Issue 12.4 — Crop Cycle Tests):
+  - CropSeasonStatusUpdate: request body for PATCH /fields/{id}/crops/{season_id}
+    (status change, e.g. active -> completed at harvest).
 """
 from datetime import date, datetime, timezone
 from typing import Annotated, List, Literal, Optional, Union
@@ -218,6 +222,12 @@ class CropSeasonCreate(BaseModel):
         if self.expected_harvest_date <= self.planting_date:
             raise ValueError("expected_harvest_date must be after planting_date")
         return self
+
+
+class CropSeasonStatusUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    status: CropSeasonStatus
 
 
 class CropSeasonOut(BaseModel):

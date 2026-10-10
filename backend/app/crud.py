@@ -14,6 +14,14 @@ ADDED (Story 12, Crop Season APIs):
     and also caught from the unique partial index in case two requests race.
   - get_active_crop_season / list_crop_seasons: current season and full
     season history (newest planting first).
+
+ADDED (Story 12, Sub-Issue 12.4 — Crop Cycle Tests):
+  - update_crop_season_status: moves a season through its lifecycle
+    (planned -> active/cancelled, active -> completed/cancelled; completed and
+    cancelled are final). Raises InvalidSeasonTransition for anything else and
+    ActiveSeasonConflict when activating while another season is active.
+    Needed so harvest-completion transitions can be tested.
+  - get_crop_season: one season by id, scoped to its field.
 """
 from datetime import datetime, timezone
 from typing import List, Optional
@@ -231,6 +239,43 @@ def create_crop_season(db: Session, field_id: str, season_in: schemas.CropSeason
         if season_in.status == "active":
             raise ActiveSeasonConflict(field_id)
         raise
+    db.refresh(season)
+    return season
+
+
+class InvalidSeasonTransition(Exception):
+    """The requested status change isn't allowed from the season's current status."""
+
+
+ALLOWED_SEASON_TRANSITIONS = {
+    "planned": {"active", "cancelled"},
+    "active": {"completed", "cancelled"},
+    "completed": set(),
+    "cancelled": set(),
+}
+
+
+def get_crop_season(db: Session, field_id: str, season_id: int) -> Optional[models.CropSeason]:
+    return (
+        db.query(models.CropSeason)
+        .filter(models.CropSeason.field_id == field_id, models.CropSeason.id == season_id)
+        .first()
+    )
+
+
+def update_crop_season_status(db: Session, season: models.CropSeason, new_status: str) -> models.CropSeason:
+    if new_status not in ALLOWED_SEASON_TRANSITIONS[season.status]:
+        raise InvalidSeasonTransition(f"{season.status} -> {new_status}")
+    if new_status == "active" and get_active_crop_season(db, season.field_id) is not None:
+        raise ActiveSeasonConflict(season.field_id)
+
+    season.status = new_status
+    try:
+        db.commit()
+    except IntegrityError:
+        # Another request activated a season between our check and update
+        db.rollback()
+        raise ActiveSeasonConflict(season.field_id)
     db.refresh(season)
     return season
 
