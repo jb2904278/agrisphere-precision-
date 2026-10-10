@@ -20,12 +20,27 @@ Stage lengths are scaled to the season's actual planting -> expected harvest
 span: FAO-56 Table 11 lengths are typical for one region and planting date,
 but the *proportions* between stages are stable. A 120-day corn season uses
 the same 20/27/33/20 % split as the 150-day reference.
+
+FIXES (Story 12):
+  - [Growth stage labels] GrowthStageResult.stage_label gives the display
+    name from the acceptance criteria ("Initial", "Crop Development",
+    "Mid-Season", "Late Season"). `stage` keeps the internal keys, which the
+    recommendation engine's Kc table also uses.
 """
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Dict, List, Optional
 
 STAGES = ("initial", "development", "mid_season", "late_season")
+
+STAGE_LABELS = {
+    "pre_planting": "Pre-Planting",
+    "initial": "Initial",
+    "development": "Crop Development",
+    "mid_season": "Mid-Season",
+    "late_season": "Late Season",
+    "post_harvest": "Post-Harvest",
+}
 
 
 @dataclass(frozen=True)
@@ -58,6 +73,7 @@ FAO56_KC_PROFILES: Dict[str, KcProfile] = {
 class GrowthStageResult:
     on_date: date
     stage: str                      # one of STAGES, or "pre_planting" / "post_harvest"
+    stage_label: str                # display name, e.g. "Mid-Season"
     day_of_season: int              # days since planting (planting day = 0)
     season_length_days: int
     stage_progress: Optional[float]  # 0.0-1.0 through the current stage; None outside the season
@@ -91,9 +107,11 @@ def compute_growth_stage(
     day = (on_date - planting_date).days
 
     if day < 0 or day > season_length:
+        stage = "pre_planting" if day < 0 else "post_harvest"
         return GrowthStageResult(
             on_date=on_date,
-            stage="pre_planting" if day < 0 else "post_harvest",
+            stage=stage,
+            stage_label=STAGE_LABELS[stage],
             day_of_season=day,
             season_length_days=season_length,
             stage_progress=None,
@@ -121,6 +139,7 @@ def compute_growth_stage(
     return GrowthStageResult(
         on_date=on_date,
         stage=stage,
+        stage_label=STAGE_LABELS[stage],
         day_of_season=day,
         season_length_days=season_length,
         stage_progress=round(progress, 4),

@@ -7,7 +7,12 @@ FIXES (Story 12):
   - [Harvest with yield] Completed seasons are now created by posting an
     active season and harvesting it (POST can't create "completed" directly
     any more — tested as a 422).
+  - [Growth stage endpoint] GET .../crops/current returns `growth_stage` with
+    the display labels "Initial", "Crop Development", "Mid-Season" and
+    "Late Season", for today or a given `on_date`.
 """
+from datetime import date
+
 import pytest
 
 from app.models import Field
@@ -133,6 +138,52 @@ def test_current_without_active_season_returns_404(client, field_a):
 
 def test_current_for_unknown_field_returns_404(client):
     assert client.get("/api/v1/fields/no-such-field/crops/current").status_code == 404
+
+
+# --- Growth stage in GET /fields/{id}/crops/current -------------------------
+# 150-day corn season (the reference length): initial days 0-30,
+# development 30-70, mid-season 70-120, late season 120-150.
+CORN_150 = {"planting_date": "2026-05-01", "expected_harvest_date": "2026-09-28"}
+
+
+@pytest.mark.parametrize("on_date, stage, label, kc", [
+    ("2026-04-26", "pre_planting", "Pre-Planting", None),
+    ("2026-05-11", "initial", "Initial", 0.30),               # day 10
+    ("2026-06-20", "development", "Crop Development", 0.75),  # day 50
+    ("2026-07-30", "mid_season", "Mid-Season", 1.20),         # day 90
+    ("2026-09-13", "late_season", "Late Season", 0.90),       # day 135
+    ("2026-10-08", "post_harvest", "Post-Harvest", None),     # day 160
+])
+def test_current_includes_growth_stage(client, field_a, on_date, stage, label, kc):
+    client.post(BASE, json=season_body(**CORN_150))
+    resp = client.get(f"{BASE}/current", params={"on_date": on_date})
+    assert resp.status_code == 200
+
+    gs = resp.json()["growth_stage"]
+    assert (gs["on_date"], gs["stage"], gs["stage_label"]) == (on_date, stage, label)
+    assert gs["kc"] == (pytest.approx(kc) if kc is not None else None)
+
+
+def test_current_growth_stage_details(client, field_a):
+    client.post(BASE, json=season_body(**CORN_150))
+    body = client.get(f"{BASE}/current", params={"on_date": "2026-06-20"}).json()
+
+    assert body["crop_type"] == "corn"   # season fields are still there
+    gs = body["growth_stage"]
+    assert gs["day_of_season"] == 50
+    assert gs["season_length_days"] == 150
+    assert gs["stage_progress"] == pytest.approx(0.5)
+
+
+def test_current_growth_stage_defaults_to_today(client, field_a):
+    client.post(BASE, json=season_body(**CORN_150))
+    gs = client.get(f"{BASE}/current").json()["growth_stage"]
+    assert gs["on_date"] == date.today().isoformat()
+
+
+def test_current_with_invalid_on_date_returns_422(client, field_a):
+    client.post(BASE, json=season_body(**CORN_150))
+    assert client.get(f"{BASE}/current", params={"on_date": "not-a-date"}).status_code == 422
 
 
 # --- GET /fields/{id}/crops/history -----------------------------------------

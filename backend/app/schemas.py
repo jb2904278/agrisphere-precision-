@@ -43,6 +43,10 @@ FIXES (Story 12):
   - CropSeasonCreate.status only accepts "planned" or "active": a season can
     only become "completed" through the harvest endpoint, so a completed
     season always has its harvest date and yield.
+  - [Growth stage endpoint] GrowthStageOut and CropSeasonCurrentOut: the
+    current-season response now includes the computed growth stage (key +
+    display label such as "Mid-Season"), day of season, stage progress, and
+    today's interpolated Kc.
 """
 from datetime import date, datetime, timezone
 from typing import Annotated, List, Literal, Optional, Union
@@ -266,4 +270,21 @@ class CropSeasonOut(BaseModel):
     final_yield_t_per_ha: Optional[float] = None
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
+
+
+class GrowthStageOut(BaseModel):
+    """Phenological stage on `on_date` (see services.crop_phenology)."""
+    model_config = ConfigDict(from_attributes=True)
+
+    on_date: date
+    stage: str = Field(..., description="initial, development, mid_season, late_season, pre_planting or post_harvest")
+    stage_label: str = Field(..., description="Display name, e.g. 'Crop Development', 'Mid-Season'")
+    day_of_season: int = Field(..., description="Days since planting (planting day = 0)")
+    season_length_days: int
+    stage_progress: Optional[float] = Field(None, description="0-1 through the current stage; null outside the season")
+    kc: Optional[float] = Field(None, description="Interpolated FAO-56 crop coefficient; null outside the season")
+
+
+class CropSeasonCurrentOut(CropSeasonOut):
+    growth_stage: GrowthStageOut
 

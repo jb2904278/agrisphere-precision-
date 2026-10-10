@@ -25,13 +25,19 @@ FIXES (Story 12):
     date on/before planting or in the future, or a yield outside 0-200 t/ha.
   - PATCH to "completed" now returns 409 pointing to the harvest endpoint,
     so a season can't be completed without its yield.
+  - [Growth stage endpoint] GET .../crops/current now also returns
+    `growth_stage`: the phenological stage ("Initial", "Crop Development",
+    "Mid-Season", "Late Season"), day of season, stage progress and Kc,
+    computed for today or for an optional `on_date` query parameter.
 """
-from typing import List
-from fastapi import APIRouter, Depends, HTTPException, status
+from datetime import date
+from typing import List, Optional
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app import crud, schemas
+from app.services.crop_phenology import growth_stage_for_season
 
 router = APIRouter(prefix="/api/v1/fields/{field_id}/crops", tags=["crop_seasons"])
 
@@ -75,11 +81,15 @@ def create_crop_season(field_id: str, season_in: schemas.CropSeasonCreate, db: S
 
 @router.get(
     "/current",
-    response_model=schemas.CropSeasonOut,
+    response_model=schemas.CropSeasonCurrentOut,
     status_code=status.HTTP_200_OK,
-    summary="Get the field's currently active crop season",
+    summary="Get the field's active crop season and its current growth stage",
 )
-def get_current_crop_season(field_id: str, db: Session = Depends(get_db)):
+def get_current_crop_season(
+    field_id: str,
+    on_date: Optional[date] = Query(None, description="Date to compute the growth stage for (default: today)"),
+    db: Session = Depends(get_db),
+):
     _require_field(field_id, db)
     season = crud.get_active_crop_season(db, field_id)
     if season is None:
@@ -87,7 +97,11 @@ def get_current_crop_season(field_id: str, db: Session = Depends(get_db)):
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Field '{field_id}' has no active crop season.",
         )
-    return season
+    stage = growth_stage_for_season(season, on_date or date.today())
+    return {
+        **schemas.CropSeasonOut.model_validate(season).model_dump(),
+        "growth_stage": schemas.GrowthStageOut.model_validate(stage),
+    }
 
 
 @router.get(

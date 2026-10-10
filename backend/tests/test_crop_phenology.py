@@ -3,6 +3,11 @@ ADDED (Story 12, Sub-Issue 12.3 — Phenological Stage & Dynamic Kc Calculator S
 app/services/crop_phenology.py — stage boundaries, FAO-56 Kc interpolation,
 scaling to the actual season length, out-of-season dates, and consistency
 with the recommendation engine's Kc table.
+
+FIXES (Story 12):
+  - [Growth stage labels] Each stage carries its display label ("Initial",
+    "Crop Development", "Mid-Season", "Late Season", plus "Pre-Planting" /
+    "Post-Harvest" outside the season).
 """
 from datetime import date, timedelta
 
@@ -43,6 +48,18 @@ def test_corn_stage_and_kc_by_day(day, stage, kc):
     assert result.stage == stage
     assert result.kc == pytest.approx(kc)
     assert result.day_of_season == day
+
+
+@pytest.mark.parametrize("day, label", [
+    (-1, "Pre-Planting"),
+    (10, "Initial"),
+    (50, "Crop Development"),
+    (90, "Mid-Season"),
+    (135, "Late Season"),
+    (151, "Post-Harvest"),
+])
+def test_stage_display_labels(day, label):
+    assert corn_on(day).stage_label == label
 
 
 def test_stage_progress_through_development():
