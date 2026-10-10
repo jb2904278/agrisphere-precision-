@@ -29,9 +29,12 @@ FIXES (Story 12):
     `growth_stage`: the phenological stage ("Initial", "Crop Development",
     "Mid-Season", "Late Season"), day of season, stage progress and Kc,
     computed for today or for an optional `on_date` query parameter.
+  - [History of completed seasons] GET .../crops/history now returns only
+    past COMPLETED seasons by default, newest harvest first. Optional
+    `?status=` (planned, active, completed, cancelled, all) lists others.
 """
 from datetime import date
-from typing import List, Optional
+from typing import List, Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
@@ -108,11 +111,17 @@ def get_current_crop_season(
     "/history",
     response_model=List[schemas.CropSeasonOut],
     status_code=status.HTTP_200_OK,
-    summary="List all crop seasons for a field, newest first",
+    summary="List a field's past completed crop seasons, newest harvest first",
 )
-def get_crop_season_history(field_id: str, db: Session = Depends(get_db)):
+def get_crop_season_history(
+    field_id: str,
+    status_filter: Literal["completed", "cancelled", "planned", "active", "all"] = Query(
+        "completed", alias="status", description="Which seasons to list (default: completed)",
+    ),
+    db: Session = Depends(get_db),
+):
     _require_field(field_id, db)
-    return crud.list_crop_seasons(db, field_id)
+    return crud.list_crop_seasons(db, field_id, None if status_filter == "all" else status_filter)
 
 
 @router.patch(

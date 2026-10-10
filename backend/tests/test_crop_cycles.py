@@ -15,6 +15,8 @@ FIXES (Story 12):
     relative to today, because a harvest date can't be in the future.
   - [Corn mid-season at day 60] Stage-progression boundaries updated for the
     140-day corn reference season (Mid-Season starts on day 60).
+  - [History of completed seasons] History now defaults to completed seasons
+    only, so state checks here use `?status=all`.
 """
 import concurrent.futures
 from datetime import date, timedelta
@@ -119,7 +121,7 @@ def test_api_rejects_missing_dates(client, fields, missing):
 
 def test_rejected_dates_store_nothing(client, fields):
     client.post(BASE, json=body(planting_date="2026-05-01", expected_harvest_date="2026-04-01"))
-    assert client.get(f"{BASE}/history").json() == []
+    assert client.get(f"{BASE}/history?status=all").json() == []
 
 
 def test_database_check_rejects_bad_dates_even_without_api(db_session, fields):
@@ -148,7 +150,7 @@ def test_second_active_season_returns_409_and_keeps_the_first(client, fields):
     assert "already has an active crop season" in resp.json()["detail"]
 
     assert client.get(f"{BASE}/current").json()["id"] == first["id"]
-    assert len(client.get(f"{BASE}/history").json()) == 1
+    assert len(client.get(f"{BASE}/history?status=all").json()) == 1
 
 
 def test_activating_planned_season_while_one_is_active_returns_409(client, fields):
@@ -158,7 +160,7 @@ def test_activating_planned_season_while_one_is_active_returns_409(client, field
 
     resp = set_status(client, planned["id"], "active")
     assert resp.status_code == 409
-    assert client.get(f"{BASE}/history").json()[0]["status"] == "planned"
+    assert client.get(f"{BASE}/history?status=all").json()[0]["status"] == "planned"
 
 
 def test_active_seasons_on_different_fields_do_not_conflict(client, fields):
@@ -176,7 +178,7 @@ def test_concurrent_activations_allow_exactly_one(client, fields):
 
     assert codes.count(201) == 1
     assert codes.count(409) == 9
-    active = [s for s in client.get(f"{BASE}/history").json() if s["status"] == "active"]
+    active = [s for s in client.get(f"{BASE}/history?status=all").json() if s["status"] == "active"]
     assert len(active) == 1
 
 
@@ -195,7 +197,7 @@ def test_harvest_marks_season_completed_and_records_yield(client, fields):
     assert body_["final_yield_t_per_ha"] == 10.4
     assert client.get(f"{BASE}/current").status_code == 404   # no active season now
 
-    stored = client.get(f"{BASE}/history").json()[0]
+    stored = client.get(f"{BASE}/history?status=all").json()[0]
     assert (stored["status"], stored["final_yield_t_per_ha"]) == ("completed", 10.4)
 
 
@@ -209,7 +211,7 @@ def test_harvest_on_finished_season_returns_409(client, fields, status):
     season = create_with_status(client, status)
     resp = harvest(client, season["id"], yield_t_ha=1.0)
     assert resp.status_code == 409
-    assert client.get(f"{BASE}/history").json()[0]["status"] == status
+    assert client.get(f"{BASE}/history?status=all").json()[0]["status"] == status
 
 
 @pytest.mark.parametrize("actual", [PLANTED, PLANTED - timedelta(days=10)])
@@ -308,7 +310,7 @@ def test_disallowed_transitions_return_409(client, fields, start, target):
     season = create_with_status(client, start)
     resp = set_status(client, season["id"], target)
     assert resp.status_code == 409
-    assert client.get(f"{BASE}/history").json()[0]["status"] == start   # unchanged
+    assert client.get(f"{BASE}/history?status=all").json()[0]["status"] == start   # unchanged
 
 
 @pytest.mark.parametrize("action", [

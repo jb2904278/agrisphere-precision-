@@ -30,6 +30,9 @@ FIXES (Story 12):
     after planting (InvalidHarvestDate).
   - update_crop_season_status no longer allows active -> completed: completion
     goes through harvest_crop_season so the yield is always recorded.
+  - [History of completed seasons] list_crop_seasons takes a status filter
+    (None = all statuses) and orders newest first by actual harvest date,
+    falling back to planting date for seasons not yet harvested.
 """
 from datetime import datetime, timezone
 from typing import List, Optional
@@ -224,11 +227,18 @@ def get_active_crop_season(db: Session, field_id: str) -> Optional[models.CropSe
     )
 
 
-def list_crop_seasons(db: Session, field_id: str) -> List[models.CropSeason]:
+def list_crop_seasons(db: Session, field_id: str, status: Optional[str] = None) -> List[models.CropSeason]:
+    """Seasons for a field, newest first. `status=None` returns every status."""
+    s = models.CropSeason
+    query = db.query(s).filter(s.field_id == field_id)
+    if status is not None:
+        query = query.filter(s.status == status)
     return (
-        db.query(models.CropSeason)
-        .filter(models.CropSeason.field_id == field_id)
-        .order_by(models.CropSeason.planting_date.desc(), models.CropSeason.id.desc())
+        query.order_by(
+            func.coalesce(s.actual_harvest_date, s.planting_date).desc(),
+            s.planting_date.desc(),
+            s.id.desc(),
+        )
         .all()
     )
 

@@ -13,6 +13,9 @@ FIXES (Story 12):
   - [Corn mid-season at day 60] Growth-stage tests use the 140-day corn
     reference season; test_corn_growth_stage_is_mid_season_at_day_60 checks
     the testing criterion through the API.
+  - [History of completed seasons] History returns only completed seasons by
+    default, newest harvest first; tests for ordering, exclusions, and the
+    optional `?status=` filter.
 """
 from datetime import date
 
@@ -199,14 +202,65 @@ def test_current_with_invalid_on_date_returns_422(client, field_a):
 
 
 # --- GET /fields/{id}/crops/history -----------------------------------------
-def test_history_lists_seasons_newest_first(client, field_a):
-    completed_season(client, "wheat", "2024-10-01", "2025-07-01")
-    completed_season(client, "soybean", "2025-05-01", "2025-09-15")
-    assert client.post(BASE, json=season_body(crop_type="corn")).status_code == 201
+def _seed_mixed_seasons(client):
+    """3 completed seasons (harvest order differs from planting order), plus
+    one cancelled, one planned and one active season."""
+    completed_season(client, "wheat", "2024-10-01", "2025-07-01")    # planted 1st, harvested 2nd
+    completed_season(client, "potato", "2025-03-01", "2025-06-15")   # planted 2nd, harvested 1st
+    completed_season(client, "soybean", "2025-05-01", "2025-09-15")  # planted 3rd, harvested 3rd
+
+    cancelled = client.post(BASE, json=season_body(
+        crop_type="tomato", planting_date="2025-04-01", expected_harvest_date="2025-08-01", status="planned",
+    )).json()
+    client.patch(f"{BASE}/{cancelled['id']}", json={"status": "cancelled"})
+    client.post(BASE, json=season_body(crop_type="cotton", planting_date="2027-04-01",
+                                       expected_harvest_date="2027-10-01", status="planned"))
+    client.post(BASE, json=season_body(crop_type="corn"))   # active
+
+
+# --- Testing criterion: history returns all past completed seasons ordered by date
+def test_history_returns_completed_seasons_ordered_by_harvest_date(client, field_a):
+    _seed_mixed_seasons(client)
 
     resp = client.get(f"{BASE}/history")
     assert resp.status_code == 200
-    assert [s["crop_type"] for s in resp.json()] == ["corn", "soybean", "wheat"]
+    seasons = resp.json()
+    assert [s["crop_type"] for s in seasons] == ["soybean", "wheat", "potato"]   # newest harvest first
+    assert all(s["status"] == "completed" for s in seasons)
+    assert [s["actual_harvest_date"] for s in seasons] == ["2025-09-15", "2025-07-01", "2025-06-15"]
+    assert all(s["final_yield_t_per_ha"] is not None for s in seasons)
+
+
+def test_history_excludes_active_planned_and_cancelled(client, field_a):
+    _seed_mixed_seasons(client)
+    crops = {s["crop_type"] for s in client.get(f"{BASE}/history").json()}
+    assert crops.isdisjoint({"corn", "cotton", "tomato"})
+
+
+def test_history_is_empty_when_nothing_completed(client, field_a):
+    client.post(BASE, json=season_body())   # only an active season
+    assert client.get(f"{BASE}/history").json() == []
+
+
+@pytest.mark.parametrize("status, crops", [
+    ("cancelled", ["tomato"]),
+    ("planned", ["cotton"]),
+    ("active", ["corn"]),
+    ("completed", ["soybean", "wheat", "potato"]),
+])
+def test_history_status_filter(client, field_a, status, crops):
+    _seed_mixed_seasons(client)
+    resp = client.get(f"{BASE}/history", params={"status": status})
+    assert [s["crop_type"] for s in resp.json()] == crops
+
+
+def test_history_status_all_lists_every_season(client, field_a):
+    _seed_mixed_seasons(client)
+    assert len(client.get(f"{BASE}/history", params={"status": "all"}).json()) == 6
+
+
+def test_history_with_invalid_status_returns_422(client, field_a):
+    assert client.get(f"{BASE}/history", params={"status": "harvested"}).status_code == 422
 
 
 def test_history_empty_for_field_without_seasons(client, field_a):
