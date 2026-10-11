@@ -18,10 +18,41 @@ FIXES (Story 1 audit):
     packet or a JSON array of up to 500 packets.
   - [Fix #6] TelemetryBucketOut / TelemetryHistoryOut: response models for
     the history endpoint's hourly/daily rollups.
+
+ADDED (Story 12, Crop Season APIs):
+  - CropSeasonCreate: request body for POST /fields/{id}/crops. crop_type
+    must be a crop in the FAO-56 Kc table (normalised to lowercase),
+    expected_harvest_date must be after planting_date, status defaults to
+    "planned". Invalid input returns 422.
+  - CropSeasonOut: response model for the create / current / history endpoints.
+
+ADDED (Story 12, Sub-Issue 12.3 — Phenological Stage & Dynamic Kc Calculator Service):
+  - CropSeasonCreate.crop_type is now validated against the phenology
+    service's FAO56_KC_PROFILES (Kc values + stage lengths), since a season
+    needs stage lengths to compute its growth stage. Same crop list as before.
+
+ADDED (Story 12, Sub-Issue 12.4 — Crop Cycle Tests):
+  - CropSeasonStatusUpdate: request body for PATCH /fields/{id}/crops/{season_id}
+    (status change, e.g. active -> completed at harvest).
+
+FIXES (Story 12):
+  - [Harvest with yield] CropSeasonHarvest: body for
+    POST /fields/{id}/crops/{season_id}/harvest — actual_harvest_date (not in
+    the future) and final_yield_t_per_ha (0-200 t/ha).
+  - CropSeasonOut now includes actual_harvest_date and final_yield_t_per_ha.
+  - CropSeasonCreate.status only accepts "planned" or "active": a season can
+    only become "completed" through the harvest endpoint, so a completed
+    season always has its harvest date and yield.
+  - [Growth stage endpoint] GrowthStageOut and CropSeasonCurrentOut: the
+    current-season response now includes the computed growth stage (key +
+    display label such as "Mid-Season"), day of season, stage progress, and
+    today's interpolated Kc.
 """
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Annotated, List, Literal, Optional, Union
-from pydantic import AwareDatetime, BaseModel, Field, ConfigDict, field_validator
+from pydantic import AwareDatetime, BaseModel, Field, ConfigDict, field_validator, model_validator
+
+from .services.crop_phenology import FAO56_KC_PROFILES
 
 MAX_INGEST_BATCH = 500
 
@@ -173,4 +204,87 @@ class BatchScoringResponse(BaseModel):
     do_not_irrigate_count: int
     duration_seconds: float
     timestamp: datetime
+
+
+# ============================================================================
+# Story 12 — Crop Season Schemas
+# ============================================================================
+
+CropSeasonStatus = Literal["planned", "active", "completed", "cancelled"]
+
+
+class CropSeasonCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    crop_type: str = Field(..., description="Crop with FAO-56 Kc values, e.g. corn, wheat, tomato")
+    planting_date: date
+    expected_harvest_date: date
+    status: Literal["planned", "active"] = "planned"
+
+    @field_validator("crop_type")
+    @classmethod
+    def _known_crop(cls, v: str) -> str:
+        crop = v.strip().lower()
+        if crop not in FAO56_KC_PROFILES:
+            supported = ", ".join(sorted(FAO56_KC_PROFILES))
+            raise ValueError(f"Unsupported crop_type '{v}'. Supported: {supported}")
+        return crop
+
+    @model_validator(mode="after")
+    def _harvest_after_planting(self):
+        if self.expected_harvest_date <= self.planting_date:
+            raise ValueError("expected_harvest_date must be after planting_date")
+        return self
+
+
+class CropSeasonStatusUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    status: CropSeasonStatus
+
+
+class CropSeasonHarvest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    actual_harvest_date: date
+    final_yield_t_per_ha: float = Field(..., ge=0, le=200, description="Final yield in tonnes per hectare")
+
+    @field_validator("actual_harvest_date")
+    @classmethod
+    def _not_in_future(cls, v: date) -> date:
+        if v > date.today():
+            raise ValueError("actual_harvest_date cannot be in the future")
+        return v
+
+
+class CropSeasonOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    field_id: str
+    crop_type: str
+    planting_date: date
+    expected_harvest_date: date
+    status: CropSeasonStatus
+    actual_harvest_date: Optional[date] = None
+    final_yield_t_per_ha: Optional[float] = None
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+
+
+class GrowthStageOut(BaseModel):
+    """Phenological stage on `on_date` (see services.crop_phenology)."""
+    model_config = ConfigDict(from_attributes=True)
+
+    on_date: date
+    stage: str = Field(..., description="initial, development, mid_season, late_season, pre_planting or post_harvest")
+    stage_label: str = Field(..., description="Display name, e.g. 'Crop Development', 'Mid-Season'")
+    day_of_season: int = Field(..., description="Days since planting (planting day = 0)")
+    season_length_days: int
+    stage_progress: Optional[float] = Field(None, description="0-1 through the current stage; null outside the season")
+    kc: Optional[float] = Field(None, description="Interpolated FAO-56 crop coefficient; null outside the season")
+
+
+class CropSeasonCurrentOut(CropSeasonOut):
+    growth_stage: GrowthStageOut
 

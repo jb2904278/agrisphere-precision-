@@ -7,11 +7,38 @@ FIXES (Story 1 audit):
   - [Fix #5] get_history: optional start/end timestamp range filters.
   - [Fix #6] get_history_buckets: hourly/daily rollups computed in SQL
     (date_trunc on Postgres, strftime on the SQLite dev/test fallback).
+
+ADDED (Story 12, Crop Season APIs):
+  - create_crop_season: inserts a season; raises ActiveSeasonConflict if the
+    field already has an active season. Checked up front for a clear error,
+    and also caught from the unique partial index in case two requests race.
+  - get_active_crop_season / list_crop_seasons: current season and full
+    season history (newest planting first).
+
+ADDED (Story 12, Sub-Issue 12.4 — Crop Cycle Tests):
+  - update_crop_season_status: moves a season through its lifecycle
+    (planned -> active/cancelled, active -> completed/cancelled; completed and
+    cancelled are final). Raises InvalidSeasonTransition for anything else and
+    ActiveSeasonConflict when activating while another season is active.
+    Needed so harvest-completion transitions can be tested.
+  - get_crop_season: one season by id, scoped to its field.
+
+FIXES (Story 12):
+  - [Harvest with yield] harvest_crop_season: active -> completed, recording
+    actual_harvest_date and final_yield_t_per_ha. Only an active season can be
+    harvested (InvalidSeasonTransition otherwise); the harvest date must be
+    after planting (InvalidHarvestDate).
+  - update_crop_season_status no longer allows active -> completed: completion
+    goes through harvest_crop_season so the yield is always recorded.
+  - [History of completed seasons] list_crop_seasons takes a status filter
+    (None = all statuses) and orders newest first by actual harvest date,
+    falling back to planting date for seasons not yet harvested.
 """
 from datetime import datetime, timezone
 from typing import List, Optional
 
 from sqlalchemy import func, literal_column
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from . import models, schemas
 
@@ -182,4 +209,115 @@ def get_latest_recommendation(db: Session, field_id: str):
         .order_by(models.IrrigationRecommendation.timestamp.desc())
         .first()
     )
+
+
+# ============================================================================
+# Story 12 — Crop Season CRUD
+# ============================================================================
+
+class ActiveSeasonConflict(Exception):
+    """The field already has an active crop season."""
+
+
+def get_active_crop_season(db: Session, field_id: str) -> Optional[models.CropSeason]:
+    return (
+        db.query(models.CropSeason)
+        .filter(models.CropSeason.field_id == field_id, models.CropSeason.status == "active")
+        .first()
+    )
+
+
+def list_crop_seasons(db: Session, field_id: str, status: Optional[str] = None) -> List[models.CropSeason]:
+    """Seasons for a field, newest first. `status=None` returns every status."""
+    s = models.CropSeason
+    query = db.query(s).filter(s.field_id == field_id)
+    if status is not None:
+        query = query.filter(s.status == status)
+    return (
+        query.order_by(
+            func.coalesce(s.actual_harvest_date, s.planting_date).desc(),
+            s.planting_date.desc(),
+            s.id.desc(),
+        )
+        .all()
+    )
+
+
+def create_crop_season(db: Session, field_id: str, season_in: schemas.CropSeasonCreate) -> models.CropSeason:
+    if season_in.status == "active" and get_active_crop_season(db, field_id) is not None:
+        raise ActiveSeasonConflict(field_id)
+
+    season = models.CropSeason(field_id=field_id, **season_in.model_dump())
+    db.add(season)
+    try:
+        db.commit()
+    except IntegrityError:
+        # Another request activated a season between our check and insert
+        db.rollback()
+        if season_in.status == "active":
+            raise ActiveSeasonConflict(field_id)
+        raise
+    db.refresh(season)
+    return season
+
+
+class InvalidSeasonTransition(Exception):
+    """The requested status change isn't allowed from the season's current status."""
+
+
+# Status changes allowed via update_crop_season_status. active -> completed is
+# done by harvest_crop_season instead, so the harvest data is always recorded.
+ALLOWED_SEASON_TRANSITIONS = {
+    "planned": {"active", "cancelled"},
+    "active": {"cancelled"},
+    "completed": set(),
+    "cancelled": set(),
+}
+
+
+def get_crop_season(db: Session, field_id: str, season_id: int) -> Optional[models.CropSeason]:
+    return (
+        db.query(models.CropSeason)
+        .filter(models.CropSeason.field_id == field_id, models.CropSeason.id == season_id)
+        .first()
+    )
+
+
+def update_crop_season_status(db: Session, season: models.CropSeason, new_status: str) -> models.CropSeason:
+    if new_status not in ALLOWED_SEASON_TRANSITIONS[season.status]:
+        raise InvalidSeasonTransition(f"{season.status} -> {new_status}")
+    if new_status == "active" and get_active_crop_season(db, season.field_id) is not None:
+        raise ActiveSeasonConflict(season.field_id)
+
+    season.status = new_status
+    try:
+        db.commit()
+    except IntegrityError:
+        # Another request activated a season between our check and update
+        db.rollback()
+        raise ActiveSeasonConflict(season.field_id)
+    db.refresh(season)
+    return season
+
+
+class InvalidHarvestDate(Exception):
+    """actual_harvest_date is not after the season's planting_date."""
+
+
+def harvest_crop_season(
+    db: Session, season: models.CropSeason, harvest_in: schemas.CropSeasonHarvest
+) -> models.CropSeason:
+    if season.status != "active":
+        raise InvalidSeasonTransition(f"{season.status} -> completed")
+    if harvest_in.actual_harvest_date <= season.planting_date:
+        raise InvalidHarvestDate(
+            f"actual_harvest_date must be after planting_date ({season.planting_date})"
+        )
+
+    season.status = "completed"
+    season.actual_harvest_date = harvest_in.actual_harvest_date
+    season.final_yield_t_per_ha = harvest_in.final_yield_t_per_ha
+    db.commit()
+    db.refresh(season)
+    return season
 
