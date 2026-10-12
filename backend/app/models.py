@@ -56,6 +56,15 @@ class SensorDevice(Base):
     is_active = Column(Boolean, default=True, nullable=False)
     # NULL = token never expires
     token_expires_at = Column(DateTime(timezone=True), nullable=True)
+    
+    # Story 11 (Sub-Issue 11.2 & AC 2/3): Sensor health, battery, & quarantine status
+    is_quarantined = Column(Boolean, default=False, nullable=False)
+    quarantine_reason = Column(String, nullable=True)
+    quarantined_at = Column(DateTime(timezone=True), nullable=True)
+    health_index = Column(Float, default=100.0, nullable=False)  # 0.0 to 100.0%
+    battery_health_status = Column(String, default="NORMAL", nullable=False)  # NORMAL, DEGRADED, CRITICAL_BATTERY
+    estimated_battery_days_remaining = Column(Float, nullable=True)
+
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -75,12 +84,45 @@ class TelemetryReading(Base):
     soil_temperature_c = Column(Float, nullable=True)
     battery_voltage = Column(Float, nullable=True)
 
+    # Story 11 (AC 2): Untrusted telemetry readings are quarantined
+    is_quarantined = Column(Boolean, default=False, nullable=False)
+    anomaly_flag = Column(String, nullable=True)  # e.g., FLATLINE, SPIKE, LOW_BATTERY, RAPID_OSCILLATION
+
     __table_args__ = (
         # Criterion 4: composite index, timestamp descending -> O(1)-ish lookup
         # of "latest reading for device_id".
         Index("ix_device_timestamp_desc", "device_id", timestamp.desc()),
         # Sub-Issue 1.1: per-field latest / history range scans
         Index("ix_field_timestamp_desc", "field_id", timestamp.desc()),
+    )
+
+
+class SensorAnomalyEvent(Base):
+    """
+    Story 11 (Sub-Issue 11.1 & AC 2/5) — Audit log of detected sensor hardware anomalies.
+    Tracks flatlines, spikes, oscillations, and critical battery drops with severity
+    and actionable troubleshooting guidance.
+    """
+    __tablename__ = "sensor_anomaly_events"
+
+    id = Column(Integer, primary_key=True, index=True)
+    device_id = Column(String, nullable=False, index=True)
+    field_id = Column(String, nullable=False, index=True)
+    timestamp = Column(DateTime(timezone=True), nullable=False)
+    
+    anomaly_type = Column(String, nullable=False)  # FLATLINE, SPIKE, RAPID_OSCILLATION, LOW_BATTERY
+    severity = Column(String, nullable=False)      # WARNING, CRITICAL
+    metric_name = Column(String, nullable=False)   # moisture_10cm, moisture_30cm, moisture_60cm, battery_voltage
+    observed_value = Column(Float, nullable=False)
+    expected_baseline = Column(Float, nullable=True)
+    z_score = Column(Float, nullable=True)
+    details = Column(String, nullable=True)
+    troubleshooting_recommendation = Column(String, nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    __table_args__ = (
+        Index("ix_anomaly_device_timestamp_desc", "device_id", timestamp.desc()),
+        Index("ix_anomaly_field_timestamp_desc", "field_id", timestamp.desc()),
     )
 
 

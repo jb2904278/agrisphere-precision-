@@ -114,11 +114,14 @@ def compute_irrigation_recommendation(
     6. Operates with fallback pure-weather water balance when sensor telemetry is unavailable.
     """
     # 1. Agronomic Parameters
+    # mad_depletion_fraction may be None if the field was created before this column existed;
+    # fall back to the FAO-56 recommended default of 0.50 (50% depletion allowance).
+    mad_fraction = getattr(field, "mad_depletion_fraction", None) or 0.50
     taw, raw = calculate_taw_and_raw(
         field_capacity_pct=field.field_capacity,
         wilting_point_pct=field.wilting_point,
         root_depth_m=field.root_depth_m,
-        mad_fraction=field.mad_depletion_fraction,
+        mad_fraction=mad_fraction,
     )
     kc = get_crop_coefficient(field.crop_type, field.growth_stage)
 
@@ -150,12 +153,19 @@ def compute_irrigation_recommendation(
     is_fallback = False
     current_moisture_pct: Optional[float] = None
 
+    # Story 11 (Sub-Issue 11.3 & AC 4): Quarantined telemetry automatically triggers fallback
+    telemetry_is_quarantined = False
+    if telemetry is not None:
+        telemetry_is_quarantined = bool(
+            getattr(telemetry, "is_quarantined", False) or getattr(telemetry, "anomaly_flag", None)
+        )
+
     if soil_moisture_override is not None:
         current_moisture_pct = soil_moisture_override
-    elif telemetry is not None:
+    elif telemetry is not None and not telemetry_is_quarantined:
         current_moisture_pct = compute_effective_soil_moisture(telemetry)
 
-    if current_moisture_pct is not None:
+    if current_moisture_pct is not None and not telemetry_is_quarantined:
         # Sensor-based root depletion (Dr)
         # Dr = 1000 * (theta_FC - theta) * Zr
         # If theta >= theta_FC, depletion is 0 (soil is at or above field capacity)
@@ -163,8 +173,8 @@ def compute_irrigation_recommendation(
         dr = 1000.0 * moisture_deficit_frac * field.root_depth_m
         dr = min(taw, max(0.0, dr))
     else:
-        # Fallback pure-weather water balance (Sub-Issue 3.1)
-        # When telemetry is unavailable or quarantined
+        # Fallback pure-weather water balance (Sub-Issue 3.1 & Sub-Issue 11.3)
+        # Triggered when telemetry is unavailable or sensor is quarantined
         is_fallback = True
         base_dr = previous_depletion_dr if previous_depletion_dr is not None else raw
         expected_rain_inflow = rainfall_24h * (rain_prob_24h / 100.0)
