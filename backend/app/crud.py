@@ -64,15 +64,13 @@ def create_readings(db: Session, readings: List[schemas.TelemetryIngestRequest])
     db.commit()
 
 
-def get_latest_reading(db: Session, field_id: str):
+def get_latest_reading(db: Session, field_id: str, exclude_quarantined: bool = False):
     # Served by the (field_id, timestamp DESC) index — Criterion 4 / 5's
     # performance guarantee.
-    return (
-        db.query(models.TelemetryReading)
-        .filter(models.TelemetryReading.field_id == field_id)
-        .order_by(models.TelemetryReading.timestamp.desc())
-        .first()
-    )
+    query = db.query(models.TelemetryReading).filter(models.TelemetryReading.field_id == field_id)
+    if exclude_quarantined:
+        query = query.filter(models.TelemetryReading.is_quarantined == False)
+    return query.order_by(models.TelemetryReading.timestamp.desc()).first()
 
 
 def _filter_range(query, start: Optional[datetime], end: Optional[datetime]):
@@ -320,4 +318,103 @@ def harvest_crop_season(
     db.commit()
     db.refresh(season)
     return season
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Story 11 (Sensor Anomaly Event & Quarantine CRUD)
+# ─────────────────────────────────────────────────────────────────────────────
+
+def create_anomaly_event(db: Session, event: models.SensorAnomalyEvent) -> models.SensorAnomalyEvent:
+    """Logs an anomaly event for auditing and troubleshooting."""
+    db.add(event)
+    db.commit()
+    db.refresh(event)
+    return event
+
+
+def list_anomaly_events(
+    db: Session,
+    device_id: Optional[str] = None,
+    field_id: Optional[str] = None,
+    limit: int = 50,
+) -> List[models.SensorAnomalyEvent]:
+    query = db.query(models.SensorAnomalyEvent)
+    if device_id:
+        query = query.filter(models.SensorAnomalyEvent.device_id == device_id)
+    if field_id:
+        query = query.filter(models.SensorAnomalyEvent.field_id == field_id)
+    return query.order_by(models.SensorAnomalyEvent.timestamp.desc()).limit(limit).all()
+
+
+def get_device_by_id(db: Session, device_id: str) -> Optional[models.SensorDevice]:
+    return db.query(models.SensorDevice).filter(models.SensorDevice.device_id == device_id).first()
+
+
+def quarantine_device(
+    db: Session,
+    device_id: str,
+    reason: str,
+) -> Optional[models.SensorDevice]:
+    """Flags a device as quarantined and records the reason."""
+    device = get_device_by_id(db, device_id)
+    if not device:
+        return None
+    device.is_quarantined = True
+    device.quarantine_reason = reason
+    device.quarantined_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(device)
+    return device
+
+
+def unquarantine_device(db: Session, device_id: str) -> Optional[models.SensorDevice]:
+    """Clears quarantine after hardware inspection or battery replacement."""
+    device = get_device_by_id(db, device_id)
+    if not device:
+        return None
+    device.is_quarantined = False
+    device.quarantine_reason = None
+    device.quarantined_at = None
+    device.health_index = 100.0
+    db.commit()
+    db.refresh(device)
+    return device
+
+
+def update_device_health(
+    db: Session,
+    device_id: str,
+    health_index: float,
+    battery_status: str,
+    estimated_days: Optional[float] = None,
+) -> Optional[models.SensorDevice]:
+    device = get_device_by_id(db, device_id)
+    if not device:
+        return None
+    device.health_index = health_index
+    device.battery_health_status = battery_status
+    if estimated_days is not None:
+        device.estimated_battery_days_remaining = estimated_days
+    db.commit()
+    db.refresh(device)
+    return device
+
+
+def is_device_quarantined(db: Session, device_id: str) -> bool:
+    dev = get_device_by_id(db, device_id)
+    return bool(dev and dev.is_quarantined)
+
+
+def get_recent_readings_for_device(
+    db: Session,
+    device_id: str,
+    limit: int = 40,
+) -> List[models.TelemetryReading]:
+    return (
+        db.query(models.TelemetryReading)
+        .filter(models.TelemetryReading.device_id == device_id)
+        .order_by(models.TelemetryReading.timestamp.asc())
+        .limit(limit)
+        .all()
+    )
 

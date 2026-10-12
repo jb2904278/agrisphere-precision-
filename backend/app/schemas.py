@@ -102,6 +102,8 @@ class TelemetryReadingOut(BaseModel):
     moisture_60cm: float
     soil_temperature_c: Optional[float]
     battery_voltage: Optional[float]
+    is_quarantined: bool = False
+    anomaly_flag: Optional[str] = None
 
 
 class TelemetryBucketOut(BaseModel):
@@ -287,4 +289,98 @@ class GrowthStageOut(BaseModel):
 
 class CropSeasonCurrentOut(CropSeasonOut):
     growth_stage: GrowthStageOut
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Story 11 (Sensor Anomaly Detection & Hardware Fault Management Schemas)
+# ─────────────────────────────────────────────────────────────────────────────
+
+AnomalyType = Literal["FLATLINE", "SPIKE", "RAPID_OSCILLATION", "LOW_BATTERY"]
+AnomalySeverity = Literal["OK", "WARNING", "CRITICAL"]
+BatteryHealthStatus = Literal["NORMAL", "DEGRADED", "CRITICAL_BATTERY"]
+SensorStatus = Literal["HEALTHY", "WARNING", "ANOMALY_DETECTED", "QUARANTINED"]
+
+
+class SensorAnomalyEventOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    device_id: str
+    field_id: str
+    timestamp: datetime
+    anomaly_type: str
+    severity: str
+    metric_name: str
+    observed_value: float
+    expected_baseline: Optional[float] = None
+    z_score: Optional[float] = None
+    details: Optional[str] = None
+    troubleshooting_recommendation: Optional[str] = None
+    created_at: Optional[datetime] = None
+
+
+class BatteryEvaluationOut(BaseModel):
+    current_voltage: float
+    status: BatteryHealthStatus
+    severity: AnomalySeverity
+    estimated_days_remaining: float
+    discharge_rate_v_per_day: float
+    is_critical: bool
+
+
+class SensorHealthStatusOut(BaseModel):
+    device_id: str
+    field_id: str
+    timestamp: datetime
+    health_index: float
+    status: SensorStatus
+    battery_evaluation: BatteryEvaluationOut
+    anomalies: List[SensorAnomalyEventOut] = []
+    is_quarantined: bool
+    quarantine_reason: Optional[str] = None
+    diagnostic_summary: str
+
+
+class SensorDeviceHealthOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    device_id: str
+    field_id: str
+    is_active: bool
+    is_quarantined: bool
+    quarantine_reason: Optional[str] = None
+    quarantined_at: Optional[datetime] = None
+    health_index: float
+    battery_health_status: str
+    estimated_battery_days_remaining: Optional[float] = None
+
+
+class QuarantineActionRequest(BaseModel):
+    reason: str = Field(..., min_length=3, description="Reason for quarantine or inspection notes")
+
+
+class QuarantineActionResponse(BaseModel):
+    device_id: str
+    is_quarantined: bool
+    quarantine_reason: Optional[str] = None
+    quarantined_at: Optional[datetime] = None
+    message: str
+
+
+class TelemetryAnalyzeRequest(BaseModel):
+    device_id: str
+    field_id: str
+    reading: TelemetryIngestRequest
+    recent_history: Optional[List[TelemetryIngestRequest]] = None
+
+
+class TelemetryAnalyzeResponse(BaseModel):
+    device_id: str
+    field_id: str
+    health_index: float
+    status: str
+    is_quarantined: bool
+    anomalies_detected: int
+    anomalies: List[SensorAnomalyEventOut]
+    diagnostic_summary: str
 
