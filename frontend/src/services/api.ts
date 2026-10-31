@@ -1,5 +1,6 @@
 import type { FieldDashboardData, FarmOverviewStats } from '../types/dashboard';
 import type { WeatherOutlookSummary } from '../types/weather';
+import type { TimeRangePreset, FieldHistoricalAnalysisData } from '../types/historical';
 import {
   MOCK_FIELDS_DASHBOARD,
   MOCK_WEATHER_OUTLOOK,
@@ -7,6 +8,7 @@ import {
   generate24HourPoints,
   computeSensorHealth,
 } from './mockData';
+import { generateMockHistoricalData } from './mockHistoricalData';
 
 export async function fetchFarmerDashboardData(): Promise<{
   fields: FieldDashboardData[];
@@ -100,4 +102,63 @@ export function simulateLiveTelemetryTick(
       hourly24hHistory: generate24HourPoints(m10, m30, m60),
     };
   });
+}
+
+export async function fetchFieldHistoricalData(
+  fieldId: string,
+  timeRange: TimeRangePreset = '7D',
+  fallbackFieldInfo?: {
+    name?: string;
+    field_capacity?: number;
+    wilting_point?: number;
+    crop_type?: string;
+  }
+): Promise<FieldHistoricalAnalysisData> {
+  try {
+    const res = await fetch(`/api/v1/fields/${fieldId}/historical-analysis?range=${encodeURIComponent(timeRange)}`, {
+      credentials: 'omit',
+    });
+    if (res.ok) {
+      const data = await res.json();
+      return {
+        fieldId: data.field_id,
+        fieldName: data.field_name,
+        cropType: data.crop_type,
+        fieldCapacity: data.field_capacity,
+        wiltingPoint: data.wilting_point,
+        timeRange: data.time_range,
+        dataPoints: data.data_points.map((p: any) => ({
+          timestamp: p.timestamp,
+          dateLabel: p.date_label,
+          moisture_10cm: p.moisture_10cm,
+          moisture_30cm: p.moisture_30cm,
+          moisture_60cm: p.moisture_60cm,
+          avg_moisture: p.avg_moisture,
+          rainfall_mm: p.rainfall_mm,
+          irrigation_mm: p.irrigation_mm,
+          soil_deficit_mm: p.soil_deficit_mm,
+          soil_deficit_pct: p.soil_deficit_pct ?? Math.max(0, +(data.field_capacity - p.moisture_30cm).toFixed(1)),
+        })),
+        kpis: {
+          totalWaterAppliedMm: data.kpis.total_water_applied_mm,
+          totalRainfallMm: data.kpis.total_rainfall_mm,
+          daysInOptimalZone: data.kpis.days_in_optimal_zone,
+          totalDays: data.kpis.total_days,
+          percentInOptimalZone: data.kpis.percent_in_optimal_zone,
+        },
+      };
+    }
+  } catch {
+    // API unavailable or network error
+  }
+
+  // Fallback to client-side deterministic mock historical data
+  return generateMockHistoricalData(
+    fieldId,
+    fallbackFieldInfo?.field_capacity ?? 32.0,
+    fallbackFieldInfo?.wilting_point ?? 14.0,
+    timeRange,
+    fallbackFieldInfo?.name || `Field ${fieldId}`,
+    fallbackFieldInfo?.crop_type || 'corn'
+  );
 }

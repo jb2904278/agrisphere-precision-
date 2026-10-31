@@ -384,3 +384,36 @@ class TelemetryAnalyzeResponse(BaseModel):
     anomalies: List[SensorAnomalyEventOut]
     diagnostic_summary: str
 
+
+
+# --- Historical Soil Moisture & Irrigation Analysis (Issue #58) ---
+class HistoricalAnalysisPoint(BaseModel):
+    timestamp: str
+    date_label: str
+    moisture_10cm: float
+    moisture_30cm: float
+    moisture_60cm: float
+    avg_moisture: float
+    rainfall_mm: float
+    irrigation_mm: float
+    soil_deficit_mm: float
+    soil_deficit_pct: float
+
+
+class HistoricalAnalysisKPIs(BaseModel):
+    total_water_applied_mm: float
+    total_rainfall_mm: float
+    days_in_optimal_zone: int
+    total_days: int
+    percent_in_optimal_zone: float
+
+
+class HistoricalAnalysisResponse(BaseModel):
+    field_id: str
+    field_name: str
+    crop_type: str
+    field_capacity: float
+    wilting_point: float
+    time_range: str
+    data_points: List[HistoricalAnalysisPoint]
+    kpis: HistoricalAnalysisKPIs
