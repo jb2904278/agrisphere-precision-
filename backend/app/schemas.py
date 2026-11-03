@@ -47,6 +47,14 @@ FIXES (Story 12):
     current-season response now includes the computed growth stage (key +
     display label such as "Mid-Season"), day of season, stage progress, and
     today's interpolated Kc.
+
+ADDED (Story 14, Sub-Issue 14.2 - Agronomist Portfolio):
+  - UrgencyBreakdownOut: the three 0-1 components behind a field's Urgency
+    Score (water_stress, crop_health, data_risk).
+  - PortfolioFieldOut: one ranked field (rank, score, level, farm, farmer,
+    recommended action, moisture, newest reading/inspection, reasons).
+  - PortfolioResponse: GET /api/v1/agronomist/portfolio body; fields are
+    sorted by urgency_score, highest first.
 """
 from datetime import date, datetime, timezone
 from typing import Annotated, List, Literal, Optional, Union
@@ -419,6 +427,38 @@ class HistoricalAnalysisResponse(BaseModel):
     kpis: HistoricalAnalysisKPIs
 
 
+# --- Story 14 (Sub-Issue 14.2): Agronomist Portfolio ---
+class UrgencyBreakdownOut(BaseModel):
+    water_stress: float = Field(..., ge=0, le=1)
+    crop_health: float = Field(..., ge=0, le=1)
+    data_risk: float = Field(..., ge=0, le=1)
+
+
+class PortfolioFieldOut(BaseModel):
+    rank: int
+    field_id: str
+    field_name: str
+    crop_type: str
+    farm_id: int
+    farm_name: str
+    farmer_user_id: int
+    farmer_name: str
+    urgency_score: float = Field(..., ge=0, le=100)
+    urgency_level: Literal["CRITICAL", "HIGH", "MODERATE", "LOW"]
+    breakdown: UrgencyBreakdownOut
+    recommended_action: str
+    net_water_need_mm: float
+    current_moisture_pct: Optional[float] = None
+    latest_reading_at: Optional[datetime] = None
+    latest_inspection_at: Optional[datetime] = None
+    reasons: List[str]
+
+
+class PortfolioResponse(BaseModel):
+    agronomist_user_id: int
+    generated_at: datetime
+    total_fields: int
+    fields: List[PortfolioFieldOut]
 # --- Story 7: ML Crop Yield Prediction & What-If Sensitivity (Issue #31) ---
 
 class HarvestWindowOut(BaseModel):
