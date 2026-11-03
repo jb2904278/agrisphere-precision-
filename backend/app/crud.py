@@ -33,6 +33,25 @@ FIXES (Story 12):
   - [History of completed seasons] list_crop_seasons takes a status filter
     (None = all statuses) and orders newest first by actual harvest date,
     falling back to planting date for seasons not yet harvested.
+
+ADDED (Story 14, Sub-Issue 14.2 - Agronomist Portfolio):
+  - list_assigned_fields: active fields of every farmer the agronomist is
+    actively assigned to (revoked_at IS NULL), via assignments -> users ->
+    farms -> fields, returned with farm and farmer. Only active users with
+    role 'farmer' count (the DB can't check roles across tables).
+  - latest_readings_by_field / latest_forecasts_by_field /
+    latest_inspection_notes_by_field: newest row per field for a list of
+    field ids, one query each (same pattern as the batch pipeline), so the
+    portfolio doesn't run 3 queries per field.
+
+ADDED (Story 14, Sub-Issue 14.3 - Field Inspection Notes API):
+  - get_field_owner_id: the farmer who owns a field (field -> farm ->
+    owner), or None when the field has no farm yet.
+  - is_actively_assigned: True when the agronomist has a non-revoked
+    assignment to that farmer.
+  - create_inspection_note / list_inspection_notes: insert a note; list a
+    field's notes newest first (inspected_at DESC, id DESC), each with its
+    author's full name, with limit/offset paging.
 """
 from datetime import datetime, timezone
 from typing import List, Optional
@@ -419,6 +438,68 @@ def get_recent_readings_for_device(
     )
 
 
+
+# ============================================================================
+# Story 14 (Sub-Issue 14.2) — Agronomist Portfolio
+# ============================================================================
+
+def list_assigned_fields(db: Session, agronomist_user_id: int):
+    """(Field, Farm, farmer User) rows for the agronomist's active clients."""
+    Farmer = models.User
+    return (
+        db.query(models.Field, models.Farm, Farmer)
+        .join(models.Farm, models.Field.farm_id == models.Farm.id)
+        .join(Farmer, models.Farm.owner_user_id == Farmer.id)
+        .join(
+            models.AgronomistClientAssignment,
+            models.AgronomistClientAssignment.farmer_user_id == Farmer.id,
+        )
+        .filter(
+            models.AgronomistClientAssignment.agronomist_user_id == agronomist_user_id,
+            models.AgronomistClientAssignment.revoked_at.is_(None),
+            Farmer.role == "farmer",
+            Farmer.is_active.is_(True),
+            models.Field.is_active.is_(True),
+        )
+        .all()
+    )
+
+
+def _newest_per_field(db: Session, model, field_ids: List[str], ts_column) -> dict:
+    """Newest row per field_id, using a MAX(ts) subquery joined back to the table."""
+    if not field_ids:
+        return {}
+    newest = (
+        db.query(model.field_id.label("fid"), func.max(ts_column).label("max_ts"))
+        .filter(model.field_id.in_(field_ids))
+        .group_by(model.field_id)
+        .subquery()
+    )
+    rows = (
+        db.query(model)
+        .join(newest, (model.field_id == newest.c.fid) & (ts_column == newest.c.max_ts))
+        .all()
+    )
+    result = {}
+    for row in rows:
+        result.setdefault(row.field_id, row)  # ties on the same timestamp: keep one
+    return result
+
+
+def latest_readings_by_field(db: Session, field_ids: List[str]) -> dict:
+    return _newest_per_field(db, models.TelemetryReading, field_ids, models.TelemetryReading.timestamp)
+
+
+def latest_forecasts_by_field(db: Session, field_ids: List[str]) -> dict:
+    return _newest_per_field(db, models.WeatherForecast, field_ids, models.WeatherForecast.forecast_date)
+
+
+def latest_inspection_notes_by_field(db: Session, field_ids: List[str]) -> dict:
+    return _newest_per_field(
+        db, models.FieldInspectionNote, field_ids, models.FieldInspectionNote.inspected_at
+    )
+
+
 # --- Story 7: Crop Yield Forecasts CRUD ---
 
 def create_yield_forecast(
@@ -457,3 +538,54 @@ def list_yield_forecasts_for_field(
     )
 
 
+
+
+# ============================================================================
+# Story 14 (Sub-Issue 14.3) — Field Inspection Notes
+# ============================================================================
+
+def get_field_owner_id(db: Session, field: models.Field) -> Optional[int]:
+    if field.farm_id is None:
+        return None
+    farm = db.get(models.Farm, field.farm_id)
+    return farm.owner_user_id if farm else None
+
+
+def is_actively_assigned(db: Session, agronomist_user_id: int, farmer_user_id: int) -> bool:
+    return (
+        db.query(models.AgronomistClientAssignment.id)
+        .filter(
+            models.AgronomistClientAssignment.agronomist_user_id == agronomist_user_id,
+            models.AgronomistClientAssignment.farmer_user_id == farmer_user_id,
+            models.AgronomistClientAssignment.revoked_at.is_(None),
+        )
+        .first()
+        is not None
+    )
+
+
+def create_inspection_note(
+    db: Session,
+    field_id: str,
+    agronomist_user_id: int,
+    note_in: schemas.InspectionNoteCreate,
+) -> models.FieldInspectionNote:
+    data = note_in.model_dump(exclude_none=True)
+    note = models.FieldInspectionNote(field_id=field_id, agronomist_user_id=agronomist_user_id, **data)
+    db.add(note)
+    db.commit()
+    db.refresh(note)
+    return note
+
+
+def list_inspection_notes(db: Session, field_id: str, limit: int = 50, offset: int = 0):
+    """(FieldInspectionNote, author full_name) rows, newest inspection first."""
+    return (
+        db.query(models.FieldInspectionNote, models.User.full_name)
+        .join(models.User, models.FieldInspectionNote.agronomist_user_id == models.User.id)
+        .filter(models.FieldInspectionNote.field_id == field_id)
+        .order_by(models.FieldInspectionNote.inspected_at.desc(), models.FieldInspectionNote.id.desc())
+        .offset(offset)
+        .limit(limit)
+        .all()
+    )

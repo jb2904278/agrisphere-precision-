@@ -47,8 +47,25 @@ FIXES (Story 12):
     current-season response now includes the computed growth stage (key +
     display label such as "Mid-Season"), day of season, stage progress, and
     today's interpolated Kc.
+
+ADDED (Story 14, Sub-Issue 14.2 - Agronomist Portfolio):
+  - UrgencyBreakdownOut: the three 0-1 components behind a field's Urgency
+    Score (water_stress, crop_health, data_risk).
+  - PortfolioFieldOut: one ranked field (rank, score, level, farm, farmer,
+    recommended action, moisture, newest reading/inspection, reasons).
+  - PortfolioResponse: GET /api/v1/agronomist/portfolio body; fields are
+    sorted by urgency_score, highest first.
+
+ADDED (Story 14, Sub-Issue 14.3 - Field Inspection Notes API):
+  - InspectionNoteCreate: POST /fields/{id}/inspections body. Unknown keys
+    rejected; observations required and not blank (trimmed, max 5000);
+    pest/disease severity strict ints 0-5 (default 0); growth stage must be
+    one of initial/development/mid_season/late_season; inspected_at needs a
+    timezone, can't be in the future (5 min clock skew allowed), is stored
+    in UTC, and defaults to now. The author comes from the token, not the body.
+  - InspectionNoteOut: one note, including the author's name.
 """
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Annotated, List, Literal, Optional, Union
 from pydantic import AwareDatetime, BaseModel, Field, ConfigDict, field_validator, model_validator
 
@@ -419,6 +436,38 @@ class HistoricalAnalysisResponse(BaseModel):
     kpis: HistoricalAnalysisKPIs
 
 
+# --- Story 14 (Sub-Issue 14.2): Agronomist Portfolio ---
+class UrgencyBreakdownOut(BaseModel):
+    water_stress: float = Field(..., ge=0, le=1)
+    crop_health: float = Field(..., ge=0, le=1)
+    data_risk: float = Field(..., ge=0, le=1)
+
+
+class PortfolioFieldOut(BaseModel):
+    rank: int
+    field_id: str
+    field_name: str
+    crop_type: str
+    farm_id: int
+    farm_name: str
+    farmer_user_id: int
+    farmer_name: str
+    urgency_score: float = Field(..., ge=0, le=100)
+    urgency_level: Literal["CRITICAL", "HIGH", "MODERATE", "LOW"]
+    breakdown: UrgencyBreakdownOut
+    recommended_action: str
+    net_water_need_mm: float
+    current_moisture_pct: Optional[float] = None
+    latest_reading_at: Optional[datetime] = None
+    latest_inspection_at: Optional[datetime] = None
+    reasons: List[str]
+
+
+class PortfolioResponse(BaseModel):
+    agronomist_user_id: int
+    generated_at: datetime
+    total_fields: int
+    fields: List[PortfolioFieldOut]
 # --- Story 7: ML Crop Yield Prediction & What-If Sensitivity (Issue #31) ---
 
 class HarvestWindowOut(BaseModel):
@@ -481,3 +530,61 @@ class WhatIfSensitivityResponse(BaseModel):
     baseline_tonnage: float
     scenarios: List[WhatIfScenarioOut]
 
+
+
+# --- Story 14 (Sub-Issue 14.3): Field Inspection Notes ---
+INSPECTION_CLOCK_SKEW = timedelta(minutes=5)
+
+
+class InspectionNoteCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    observations: str = Field(..., strict=True, max_length=5000)
+    pest_severity: int = Field(default=0, strict=True, ge=0, le=5)
+    disease_severity: int = Field(default=0, strict=True, ge=0, le=5)
+    pest_name: Optional[str] = Field(default=None, strict=True, max_length=100)
+    disease_name: Optional[str] = Field(default=None, strict=True, max_length=100)
+    recommended_actions: Optional[str] = Field(default=None, strict=True, max_length=5000)
+    growth_stage_observed: Optional[Literal["initial", "development", "mid_season", "late_season"]] = None
+    inspected_at: Optional[AwareDatetime] = None
+
+    @field_validator("observations")
+    @classmethod
+    def _observations_not_blank(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("observations must not be blank")
+        return value
+
+    @field_validator("pest_name", "disease_name", "recommended_actions")
+    @classmethod
+    def _blank_to_none(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        return value.strip() or None
+
+    @field_validator("inspected_at")
+    @classmethod
+    def _not_in_future(cls, value: Optional[datetime]) -> Optional[datetime]:
+        if value is None:
+            return None
+        value = value.astimezone(timezone.utc)
+        if value > datetime.now(timezone.utc) + INSPECTION_CLOCK_SKEW:
+            raise ValueError("inspected_at cannot be in the future")
+        return value
+
+
+class InspectionNoteOut(BaseModel):
+    id: int
+    field_id: str
+    agronomist_user_id: int
+    agronomist_name: str
+    inspected_at: datetime
+    observations: str
+    pest_severity: int
+    disease_severity: int
+    pest_name: Optional[str] = None
+    disease_name: Optional[str] = None
+    recommended_actions: Optional[str] = None
+    growth_stage_observed: Optional[str] = None
+    created_at: Optional[datetime] = None
