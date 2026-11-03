@@ -30,6 +30,33 @@ FIXES (Story 12):
     final_yield_t_per_ha (tonnes per hectare). CHECKs: yield >= 0, actual
     harvest after planting, and a 'completed' season must have both values. The matching migration is 0005.
 
+ADDED (Story 14, Sub-Issue 14.1 - Agronomist Assignments & Field Inspection Notes Schema):
+  - User / users: one account per person, with role 'farmer', 'agronomist'
+    or 'admin' (CHECK). api_token_hash holds a SHA-256 hash of the user's
+    bearer token (same scheme as sensor_devices). The role is what the later
+    403 checks for non-agronomists rely on.
+  - Farm / farms: a client farm owned by one farmer (owner_user_id -> users).
+    fields.farm_id (nullable FK -> farms) links a field to its farm, so
+    "fields of my client farmers" is users -> farms -> fields. Existing
+    fields keep farm_id NULL until they are assigned to a farm.
+  - AgronomistClientAssignment / agronomist_client_assignments: links a
+    consulting agronomist to a client farmer. UNIQUE (agronomist_user_id,
+    farmer_user_id) and a CHECK that the two users differ. revoked_at = NULL
+    means the assignment is active; a partial index makes the "my active
+    clients" lookup fast.
+  - FieldInspectionNote / field_inspection_notes: a structured inspection an
+    agronomist records on a field: observations, pest and disease severity
+    (0-5 scale, CHECK), recommended_actions, and inspected_at (timestamp).
+    Index on (field_id, inspected_at DESC) for a field's note history.
+  - InspectionNoteReadReceipt / inspection_note_read_receipts: one row when
+    a user (the client farmer) first reads a note. UNIQUE (note_id,
+    reader_user_id), so reading a note twice keeps the first read_at.
+    Deleting a note deletes its receipts (ON DELETE CASCADE).
+  The roles must match across tables (the assignment's agronomist really is
+  an agronomist, the farm owner really is a farmer). SQL CHECKs can't look at
+  another table, so the service layer enforces that (Sub-Issue 14.2+).
+  The matching migration is 0008 (renumbered after Story 7 took 0007).
+
 sensor_devices: one row per physical IoT probe, holding a HASH of its bearer
 token (never the raw token) so a leaked database dump doesn't leak live
 credentials.
@@ -39,8 +66,8 @@ telemetry_readings: one row per reading. The composite index on
 "latest reading for a device" is a single index seek, not a table scan.
 """
 from sqlalchemy import (
-    Column, Integer, String, Float, Date, DateTime, Boolean, Index,
-    ForeignKey, CheckConstraint, text,
+    Column, Integer, String, Float, Date, DateTime, Boolean, Index, Text,
+    ForeignKey, CheckConstraint, UniqueConstraint, text,
 )
 from sqlalchemy.sql import func
 from .database import Base
@@ -148,6 +175,8 @@ class Field(Base):
     irrigation_flow_rate_lph = Column(Float, nullable=False, default=25000.0)  # Liters per hour pump capacity
     application_efficiency = Column(Float, nullable=False, default=0.90)  # Distribution uniformity / efficiency
     is_active = Column(Boolean, default=True, nullable=False, index=True)
+    # Story 14 (Sub-Issue 14.1): the client farm this field belongs to (NULL = not yet assigned)
+    farm_id = Column(Integer, ForeignKey("farms.id"), nullable=True, index=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -268,6 +297,151 @@ class IrrigationRecommendation(Base):
     )
 
 
+
+# ---------------------------------------------------------------------------
+# Story 14 (Sub-Issue 14.1): Agronomist Assignments & Field Inspection Notes
+# ---------------------------------------------------------------------------
+
+USER_ROLES = ("farmer", "agronomist", "admin")
+
+# Pest / disease severity rating: 0 = none, 1 = trace, 2 = light,
+# 3 = moderate, 4 = severe, 5 = very severe / crop loss
+SEVERITY_MIN, SEVERITY_MAX = 0, 5
+
+
+class User(Base):
+    """
+    Sub-Issue 14.1: a person using the platform (farmer, agronomist or admin).
+    The role is what the agronomist-only endpoints check before returning 403.
+    """
+    __tablename__ = "users"
+
+    id = Column(Integer, primary_key=True, index=True)
+    email = Column(String, unique=True, nullable=False, index=True)
+    full_name = Column(String, nullable=False)
+    role = Column(String, nullable=False)
+    # Agronomist's consultancy / company name (NULL for farmers)
+    organization_name = Column(String, nullable=True)
+    # SHA-256 hash of the user's bearer token (never the raw token)
+    api_token_hash = Column(String, unique=True, nullable=True)
+    is_active = Column(Boolean, default=True, nullable=False, server_default=text("true"))
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    __table_args__ = (
+        CheckConstraint(
+            "role IN (" + ", ".join(f"'{r}'" for r in USER_ROLES) + ")",
+            name="ck_users_role",
+        ),
+    )
+
+
+class Farm(Base):
+    """Sub-Issue 14.1: a client farm owned by a farmer; groups that farmer's fields."""
+    __tablename__ = "farms"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String, nullable=False)
+    owner_user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    location = Column(String, nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+
+class AgronomistClientAssignment(Base):
+    """
+    Sub-Issue 14.1: an agronomist is assigned to a client farmer and may see
+    every farm and field that farmer owns. revoked_at NULL = active.
+    """
+    __tablename__ = "agronomist_client_assignments"
+
+    id = Column(Integer, primary_key=True, index=True)
+    agronomist_user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    farmer_user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    assigned_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    revoked_at = Column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "agronomist_user_id", "farmer_user_id",
+            name="uq_assignments_agronomist_farmer",
+        ),
+        CheckConstraint(
+            "agronomist_user_id <> farmer_user_id",
+            name="ck_assignments_not_self",
+        ),
+        CheckConstraint(
+            "revoked_at IS NULL OR revoked_at >= assigned_at",
+            name="ck_assignments_revoked_after_assigned",
+        ),
+        # "Which clients is this agronomist actively assigned to?"
+        Index(
+            "ix_assignments_active_by_agronomist",
+            "agronomist_user_id",
+            postgresql_where=text("revoked_at IS NULL"),
+            sqlite_where=text("revoked_at IS NULL"),
+        ),
+    )
+
+
+class FieldInspectionNote(Base):
+    """
+    Sub-Issue 14.1: structured clinical field inspection notes written by
+    an agronomist on a client's field.
+    """
+    __tablename__ = "field_inspection_notes"
+
+    id = Column(Integer, primary_key=True, index=True)
+    field_id = Column(String, ForeignKey("fields.field_id"), nullable=False)
+    agronomist_user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    inspected_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    observations = Column(Text, nullable=False)
+    pest_severity = Column(Integer, nullable=False, default=0, server_default=text("0"))
+    disease_severity = Column(Integer, nullable=False, default=0, server_default=text("0"))
+    # Optional free-text names, e.g. "corn rootworm", "gray leaf spot"
+    pest_name = Column(String, nullable=True)
+    disease_name = Column(String, nullable=True)
+    recommended_actions = Column(Text, nullable=True)
+    # Growth stage seen in the field at inspection time (initial, development, ...)
+    growth_stage_observed = Column(String, nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+    __table_args__ = (
+        CheckConstraint(
+            f"pest_severity BETWEEN {SEVERITY_MIN} AND {SEVERITY_MAX}",
+            name="ck_inspection_notes_pest_severity",
+        ),
+        CheckConstraint(
+            f"disease_severity BETWEEN {SEVERITY_MIN} AND {SEVERITY_MAX}",
+            name="ck_inspection_notes_disease_severity",
+        ),
+        CheckConstraint(
+            "length(trim(observations)) > 0",
+            name="ck_inspection_notes_observations_not_blank",
+        ),
+        # A field's inspection history, newest first
+        Index("ix_inspection_notes_field_inspected_desc", "field_id", inspected_at.desc()),
+    )
+
+
+class InspectionNoteReadReceipt(Base):
+    """
+    Sub-Issue 14.1: read receipt. One row per (note, reader), written the
+    first time that reader opens the note.
+    """
+    __tablename__ = "inspection_note_read_receipts"
+
+    id = Column(Integer, primary_key=True, index=True)
+    note_id = Column(
+        Integer,
+        ForeignKey("field_inspection_notes.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    reader_user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    read_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+    __table_args__ = (
+        UniqueConstraint("note_id", "reader_user_id", name="uq_read_receipts_note_reader"),
+    )
 class CropYieldForecast(Base):
     """
     Story 7 (Sub-Issue 7.4) — Weekly ML Crop Yield Predictions & Confidence Intervals.
