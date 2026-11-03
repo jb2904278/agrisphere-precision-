@@ -418,3 +418,42 @@ def get_recent_readings_for_device(
         .all()
     )
 
+
+# --- Story 7: Crop Yield Forecasts CRUD ---
+
+def create_yield_forecast(
+    db: Session,
+    forecast: models.CropYieldForecast,
+) -> models.CropYieldForecast:
+    db.add(forecast)
+    db.commit()
+    db.refresh(forecast)
+    return forecast
+
+
+def get_latest_yield_forecast(
+    db: Session,
+    field_id: str,
+) -> Optional[models.CropYieldForecast]:
+    return (
+        db.query(models.CropYieldForecast)
+        .filter(models.CropYieldForecast.field_id == field_id)
+        .order_by(models.CropYieldForecast.forecast_date.desc())
+        .first()
+    )
+
+
+def list_yield_forecasts_for_field(
+    db: Session,
+    field_id: str,
+    limit: int = 50,
+) -> List[models.CropYieldForecast]:
+    return (
+        db.query(models.CropYieldForecast)
+        .filter(models.CropYieldForecast.field_id == field_id)
+        .order_by(models.CropYieldForecast.forecast_date.desc())
+        .limit(limit)
+        .all()
+    )
+
+

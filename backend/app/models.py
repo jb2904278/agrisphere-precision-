@@ -267,3 +267,43 @@ class IrrigationRecommendation(Base):
         Index("ix_rec_field_timestamp_desc", "field_id", timestamp.desc()),
     )
 
+
+class CropYieldForecast(Base):
+    """
+    Story 7 (Sub-Issue 7.4) — Weekly ML Crop Yield Predictions & Confidence Intervals.
+    Persists forecasted yield in metric tonnes per hectare (t/ha), total field tonnage,
+    P10/P50/P90 quantile bounds, and thermal maturity dates.
+    """
+    __tablename__ = "crop_yield_forecasts"
+
+    id = Column(Integer, primary_key=True, index=True)
+    field_id = Column(String, ForeignKey("fields.field_id"), nullable=False, index=True)
+    crop_season_id = Column(Integer, ForeignKey("crop_seasons.id"), nullable=True)
+    forecast_date = Column(DateTime(timezone=True), nullable=False)
+    
+    crop_type = Column(String, nullable=False)
+    predicted_yield_t_per_ha = Column(Float, nullable=False)
+    yield_p10_t_per_ha = Column(Float, nullable=False)
+    yield_p50_t_per_ha = Column(Float, nullable=False)
+    yield_p90_t_per_ha = Column(Float, nullable=False)
+    
+    total_tonnage_p10 = Column(Float, nullable=False)
+    total_tonnage_p50 = Column(Float, nullable=False)
+    total_tonnage_p90 = Column(Float, nullable=False)
+    
+    harvest_window_start_date = Column(Date, nullable=False)
+    harvest_window_end_date = Column(Date, nullable=False)
+    estimated_maturity_date = Column(Date, nullable=False)
+    
+    accumulated_gdd = Column(Float, nullable=False)
+    target_maturity_gdd = Column(Float, nullable=False)
+    drought_stress_index = Column(Float, nullable=False)
+    
+    inference_latency_ms = Column(Float, nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    __table_args__ = (
+        Index("ix_yield_field_date_desc", "field_id", forecast_date.desc()),
+    )
+
+

@@ -417,3 +417,67 @@ class HistoricalAnalysisResponse(BaseModel):
     time_range: str
     data_points: List[HistoricalAnalysisPoint]
     kpis: HistoricalAnalysisKPIs
+
+
+# --- Story 7: ML Crop Yield Prediction & What-If Sensitivity (Issue #31) ---
+
+class HarvestWindowOut(BaseModel):
+    start_date: str
+    end_date: str
+    estimated_maturity_date: str
+
+
+class YieldConfidenceIntervalOut(BaseModel):
+    p10_pessimistic: float
+    p50_median: float
+    p90_optimistic: float
+
+
+class TotalFieldTonnageOut(BaseModel):
+    field_area_ha: float
+    tonnage_p10: float
+    tonnage_p50: float
+    tonnage_p90: float
+
+
+class KeyDriverOut(BaseModel):
+    driver: str
+    effect: str
+    details: str
+
+
+class CropYieldForecastOut(BaseModel):
+    field_id: str
+    crop_type: str
+    forecast_date: datetime
+    predicted_yield_t_per_ha: float
+    confidence_intervals: YieldConfidenceIntervalOut
+    total_field_tonnage: TotalFieldTonnageOut
+    harvest_window: HarvestWindowOut
+    accumulated_gdd: float
+    target_maturity_gdd: float
+    gdd_completion_ratio: float
+    drought_stress_index: float
+    days_below_mad: int
+    inference_latency_ms: Optional[float] = None
+    key_drivers: List[KeyDriverOut] = []
+
+
+class WhatIfScenarioOut(BaseModel):
+    scenario_name: str
+    description: str
+    rainfall_shift_pct: float
+    temperature_shift_c: float
+    predicted_yield_t_per_ha: float
+    delta_yield_t_per_ha: float
+    pct_yield_change: float
+    total_field_tonnage: float
+
+
+class WhatIfSensitivityResponse(BaseModel):
+    field_id: str
+    crop_type: str
+    baseline_yield_t_per_ha: float
+    baseline_tonnage: float
+    scenarios: List[WhatIfScenarioOut]
+
