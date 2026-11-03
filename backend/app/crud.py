@@ -43,6 +43,15 @@ ADDED (Story 14, Sub-Issue 14.2 - Agronomist Portfolio):
     latest_inspection_notes_by_field: newest row per field for a list of
     field ids, one query each (same pattern as the batch pipeline), so the
     portfolio doesn't run 3 queries per field.
+
+ADDED (Story 14, Sub-Issue 14.3 - Field Inspection Notes API):
+  - get_field_owner_id: the farmer who owns a field (field -> farm ->
+    owner), or None when the field has no farm yet.
+  - is_actively_assigned: True when the agronomist has a non-revoked
+    assignment to that farmer.
+  - create_inspection_note / list_inspection_notes: insert a note; list a
+    field's notes newest first (inspected_at DESC, id DESC), each with its
+    author's full name, with limit/offset paging.
 """
 from datetime import datetime, timezone
 from typing import List, Optional
@@ -529,3 +538,54 @@ def list_yield_forecasts_for_field(
     )
 
 
+
+
+# ============================================================================
+# Story 14 (Sub-Issue 14.3) — Field Inspection Notes
+# ============================================================================
+
+def get_field_owner_id(db: Session, field: models.Field) -> Optional[int]:
+    if field.farm_id is None:
+        return None
+    farm = db.get(models.Farm, field.farm_id)
+    return farm.owner_user_id if farm else None
+
+
+def is_actively_assigned(db: Session, agronomist_user_id: int, farmer_user_id: int) -> bool:
+    return (
+        db.query(models.AgronomistClientAssignment.id)
+        .filter(
+            models.AgronomistClientAssignment.agronomist_user_id == agronomist_user_id,
+            models.AgronomistClientAssignment.farmer_user_id == farmer_user_id,
+            models.AgronomistClientAssignment.revoked_at.is_(None),
+        )
+        .first()
+        is not None
+    )
+
+
+def create_inspection_note(
+    db: Session,
+    field_id: str,
+    agronomist_user_id: int,
+    note_in: schemas.InspectionNoteCreate,
+) -> models.FieldInspectionNote:
+    data = note_in.model_dump(exclude_none=True)
+    note = models.FieldInspectionNote(field_id=field_id, agronomist_user_id=agronomist_user_id, **data)
+    db.add(note)
+    db.commit()
+    db.refresh(note)
+    return note
+
+
+def list_inspection_notes(db: Session, field_id: str, limit: int = 50, offset: int = 0):
+    """(FieldInspectionNote, author full_name) rows, newest inspection first."""
+    return (
+        db.query(models.FieldInspectionNote, models.User.full_name)
+        .join(models.User, models.FieldInspectionNote.agronomist_user_id == models.User.id)
+        .filter(models.FieldInspectionNote.field_id == field_id)
+        .order_by(models.FieldInspectionNote.inspected_at.desc(), models.FieldInspectionNote.id.desc())
+        .offset(offset)
+        .limit(limit)
+        .all()
+    )
