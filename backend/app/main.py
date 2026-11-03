@@ -3,7 +3,7 @@
 from fastapi import FastAPI
 
 from .database import Base, engine
-from .routers import telemetry, recommendations, fields, crop_seasons, anomalies
+from .routers import telemetry, recommendations, fields, crop_seasons, anomalies, yield_forecasts
 
 # In production, table creation is handled by Alembic migrations
 # (see alembic/versions/), not by create_all(). It's used here only so the
@@ -16,6 +16,7 @@ app.include_router(recommendations.router)
 app.include_router(fields.router)
 app.include_router(crop_seasons.router)
 app.include_router(anomalies.router)
+app.include_router(yield_forecasts.router)
 
 
 
