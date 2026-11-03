@@ -51,3 +51,4 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.drop_index("ix_yield_field_date_desc", table_name="crop_yield_forecasts")
     op.drop_table("crop_yield_forecasts")
+
