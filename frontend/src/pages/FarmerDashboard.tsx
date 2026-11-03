@@ -7,6 +7,7 @@ import { Navbar } from '../components/Navbar';
 import { StatsOverview } from '../components/StatsOverview';
 import { WeatherOutlookCard } from '../components/WeatherOutlookCard';
 import { FieldCard } from '../components/FieldCard';
+import { HistoricalMoistureChart } from '../components/HistoricalMoistureChart';
 import { DashboardSkeleton } from '../components/SkeletonLoaders';
 import { Search, Filter, AlertCircle } from 'lucide-react';
 
@@ -23,6 +24,7 @@ export const FarmerDashboard: React.FC = () => {
   const [selectedHealth, setSelectedHealth] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [liveStreamActive, setLiveStreamActive] = useState<boolean>(false);
+  const [selectedFieldForHistory, setSelectedFieldForHistory] = useState<string | null>(null);
 
   // Initial Data Fetch
   const loadDashboardData = useCallback(async (isManualRefresh = false) => {
@@ -197,6 +199,7 @@ export const FarmerDashboard: React.FC = () => {
                   <FieldCard
                     key={fieldData.field.field_id}
                     data={fieldData}
+                    onSelectField={(id) => setSelectedFieldForHistory(id)}
                   />
                 ))}
               </div>
@@ -224,6 +227,15 @@ export const FarmerDashboard: React.FC = () => {
               </div>
             )}
           </>
+        )}
+
+        {/* Historical Moisture & Irrigation Analysis Modal (Issue #58) */}
+        {selectedFieldForHistory && (
+          <HistoricalMoistureChart
+            fieldId={selectedFieldForHistory}
+            field={fields.find((f) => f.field.field_id === selectedFieldForHistory)?.field}
+            onClose={() => setSelectedFieldForHistory(null)}
+          />
         )}
       </main>
     </div>

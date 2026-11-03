@@ -3,7 +3,7 @@ import type { FieldDashboardData } from '../types/dashboard';
 import { SensorHealthBadge } from './SensorHealthBadge';
 import { MultiDepthGauge } from './MultiDepthGauge';
 import { SparklineChart } from './SparklineChart';
-import { Layers, MapPin, Droplets } from 'lucide-react';
+import { Layers, MapPin, Droplets, BarChart3 } from 'lucide-react';
 
 interface FieldCardProps {
   data: FieldDashboardData;
@@ -157,6 +157,23 @@ export const FieldCard: React.FC<FieldCardProps> = ({ data, onSelectField }) => 
           </div>
         </div>
       )}
+
+      {/* Historical Moisture and Irrigation Analysis Action */}
+      <div className="field-card-footer" style={{ marginTop: '0.75rem', paddingTop: '0.75rem', borderTop: '1px solid rgba(255, 255, 255, 0.05)' }}>
+        <button
+          type="button"
+          className="field-history-trigger-btn"
+          data-testid="view-history-btn"
+          onClick={(e) => {
+            e.stopPropagation();
+            onSelectField?.(field.field_id);
+          }}
+          title="Open Historical Soil Moisture and Irrigation Analysis Chart"
+        >
+          <BarChart3 size={15} />
+          <span>Historical Moisture & Irrigation Chart</span>
+        </button>
+      </div>
     </div>
   );
 };
