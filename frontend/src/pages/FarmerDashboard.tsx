@@ -8,6 +8,7 @@ import { StatsOverview } from '../components/StatsOverview';
 import { WeatherOutlookCard } from '../components/WeatherOutlookCard';
 import { FieldCard } from '../components/FieldCard';
 import { HistoricalMoistureChart } from '../components/HistoricalMoistureChart';
+import { WaterBudgetSection } from '../components/WaterBudgetSection';
 import { DashboardSkeleton } from '../components/SkeletonLoaders';
 import { Search, Filter, AlertCircle } from 'lucide-react';
 
@@ -125,6 +126,13 @@ export const FarmerDashboard: React.FC = () => {
 
             {/* 7-Day Precision Weather Forecast Preview */}
             {weather && <WeatherOutlookCard outlook={weather} />}
+
+            {/* Seasonal Water Permit Quota & Pumping Energy Budget (Issue #66) */}
+            <WaterBudgetSection
+              fieldId={fields[0]?.field.field_id || 'field-001'}
+              fieldName={fields[0]?.field.name || 'North Pivot — Corn Alpha'}
+              areaHectares={fields[0]?.field.area_hectares || 12.5}
+            />
 
             {/* Controls & Filter Bar */}
             <div className="controls-bar" data-testid="dashboard-controls-bar">
