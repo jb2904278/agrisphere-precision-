@@ -5,6 +5,7 @@
 # ADDED (Story 14, Sub-Issue 14.3 - Field Inspection Notes API): registered
 # the inspections router (POST / GET /api/v1/fields/{id}/inspections).
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from .database import Base, engine
 from .routers import (
@@ -17,6 +18,15 @@ from .routers import (
 Base.metadata.create_all(bind=engine)
 
 app = FastAPI(title="Precision Irrigation & Crop Yield Prediction Platform API")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
 app.include_router(telemetry.router)
 app.include_router(recommendations.router)
 app.include_router(fields.router)

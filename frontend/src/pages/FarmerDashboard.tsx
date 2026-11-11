@@ -9,6 +9,7 @@ import { WeatherOutlookCard } from '../components/WeatherOutlookCard';
 import { FieldCard } from '../components/FieldCard';
 import { HistoricalMoistureChart } from '../components/HistoricalMoistureChart';
 import { WaterBudgetSection } from '../components/WaterBudgetSection';
+import { CropYieldPredictionSection } from '../components/CropYieldPredictionSection';
 import { DashboardSkeleton } from '../components/SkeletonLoaders';
 import { Search, Filter, AlertCircle } from 'lucide-react';
 
@@ -133,6 +134,9 @@ export const FarmerDashboard: React.FC = () => {
               fieldName={fields[0]?.field.name || 'North Pivot — Corn Alpha'}
               areaHectares={fields[0]?.field.area_hectares || 12.5}
             />
+
+            {/* ML Crop Yield Prediction & What-If Climate Sensitivity (Story 7 / Issue #31) */}
+            <CropYieldPredictionSection />
 
             {/* Controls & Filter Bar */}
             <div className="controls-bar" data-testid="dashboard-controls-bar">
