@@ -52,7 +52,13 @@ ADDED (Story 14, Sub-Issue 14.3 - Field Inspection Notes API):
   - create_inspection_note / list_inspection_notes: insert a note; list a
     field's notes newest first (inspected_at DESC, id DESC), each with its
     author's full name, with limit/offset paging.
+
+ADDED (Story 5, Sub-Issue 5.1 - Users, Roles, Permissions & Audit Schema):
+  - User ids are UUIDs now (type hints updated).
+  - list_assigned_fields checks the farmer role through user_roles
+    (User.roles) instead of the removed users.role column.
 """
+import uuid
 from datetime import datetime, timezone
 from typing import List, Optional
 
@@ -443,7 +449,7 @@ def get_recent_readings_for_device(
 # Story 14 (Sub-Issue 14.2) — Agronomist Portfolio
 # ============================================================================
 
-def list_assigned_fields(db: Session, agronomist_user_id: int):
+def list_assigned_fields(db: Session, agronomist_user_id: uuid.UUID):
     """(Field, Farm, farmer User) rows for the agronomist's active clients."""
     Farmer = models.User
     return (
@@ -457,7 +463,7 @@ def list_assigned_fields(db: Session, agronomist_user_id: int):
         .filter(
             models.AgronomistClientAssignment.agronomist_user_id == agronomist_user_id,
             models.AgronomistClientAssignment.revoked_at.is_(None),
-            Farmer.role == "farmer",
+            Farmer.roles.any(models.Role.name == "farmer"),
             Farmer.is_active.is_(True),
             models.Field.is_active.is_(True),
         )
@@ -544,14 +550,14 @@ def list_yield_forecasts_for_field(
 # Story 14 (Sub-Issue 14.3) — Field Inspection Notes
 # ============================================================================
 
-def get_field_owner_id(db: Session, field: models.Field) -> Optional[int]:
+def get_field_owner_id(db: Session, field: models.Field) -> Optional[uuid.UUID]:
     if field.farm_id is None:
         return None
     farm = db.get(models.Farm, field.farm_id)
     return farm.owner_user_id if farm else None
 
 
-def is_actively_assigned(db: Session, agronomist_user_id: int, farmer_user_id: int) -> bool:
+def is_actively_assigned(db: Session, agronomist_user_id: uuid.UUID, farmer_user_id: uuid.UUID) -> bool:
     return (
         db.query(models.AgronomistClientAssignment.id)
         .filter(
@@ -567,7 +573,7 @@ def is_actively_assigned(db: Session, agronomist_user_id: int, farmer_user_id: i
 def create_inspection_note(
     db: Session,
     field_id: str,
-    agronomist_user_id: int,
+    agronomist_user_id: uuid.UUID,
     note_in: schemas.InspectionNoteCreate,
 ) -> models.FieldInspectionNote:
     data = note_in.model_dump(exclude_none=True)

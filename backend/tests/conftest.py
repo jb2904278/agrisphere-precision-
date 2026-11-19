@@ -2,6 +2,10 @@
 FIXES (Story 1 audit):
   - [Optional fix] make_device fixture: provisions extra probes (inactive,
     expired token, different field) for the new auth tests.
+
+ADDED (Story 5, Sub-Issue 5.1 - Users, Roles, Permissions & Audit Schema):
+  - get_role fixture: looks up a seeded Role by name, so tests can build
+    users with User(..., roles=[get_role("farmer")]).
 """
 import os
 # Ensure tests default to SQLite if PostgreSQL is not running
@@ -12,7 +16,7 @@ from fastapi.testclient import TestClient
 
 from app.database import Base, SessionLocal, engine
 from app.main import app
-from app.models import SensorDevice
+from app.models import Role, SensorDevice
 from app.auth import hash_token
 
 
@@ -38,6 +42,13 @@ def db_session():
     finally:
         db.close()
 
+
+@pytest.fixture
+def get_role(db_session):
+    """Factory: the seeded Role row with this name (farmer, agronomist, buyer, admin)."""
+    def _get(name):
+        return db_session.query(Role).filter_by(name=name).one()
+    return _get
 
 
 @pytest.fixture

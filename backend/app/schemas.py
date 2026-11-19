@@ -64,7 +64,13 @@ ADDED (Story 14, Sub-Issue 14.3 - Field Inspection Notes API):
     timezone, can't be in the future (5 min clock skew allowed), is stored
     in UTC, and defaults to now. The author comes from the token, not the body.
   - InspectionNoteOut: one note, including the author's name.
+
+ADDED (Story 5, Sub-Issue 5.1 - Users, Roles, Permissions & Audit Schema):
+  - User ids are UUIDs: PortfolioFieldOut.farmer_user_id,
+    PortfolioResponse.agronomist_user_id and InspectionNoteOut.agronomist_user_id
+    are uuid.UUID (sent as strings in JSON).
 """
+import uuid
 from datetime import date, datetime, timedelta, timezone
 from typing import Annotated, List, Literal, Optional, Union
 from pydantic import AwareDatetime, BaseModel, Field, ConfigDict, field_validator, model_validator
@@ -450,7 +456,7 @@ class PortfolioFieldOut(BaseModel):
     crop_type: str
     farm_id: int
     farm_name: str
-    farmer_user_id: int
+    farmer_user_id: uuid.UUID
     farmer_name: str
     urgency_score: float = Field(..., ge=0, le=100)
     urgency_level: Literal["CRITICAL", "HIGH", "MODERATE", "LOW"]
@@ -464,7 +470,7 @@ class PortfolioFieldOut(BaseModel):
 
 
 class PortfolioResponse(BaseModel):
-    agronomist_user_id: int
+    agronomist_user_id: uuid.UUID
     generated_at: datetime
     total_fields: int
     fields: List[PortfolioFieldOut]
@@ -577,7 +583,7 @@ class InspectionNoteCreate(BaseModel):
 class InspectionNoteOut(BaseModel):
     id: int
     field_id: str
-    agronomist_user_id: int
+    agronomist_user_id: uuid.UUID
     agronomist_name: str
     inspected_at: datetime
     observations: str

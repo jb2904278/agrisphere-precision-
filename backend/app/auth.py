@@ -21,6 +21,10 @@ ADDED (Story 14, Sub-Issue 14.2 - Agronomist Portfolio):
     inactive user -> 401.
   - require_agronomist: 403 unless the authenticated user's role is
     'agronomist'. Guards the /api/v1/agronomist/* endpoints.
+
+ADDED (Story 5, Sub-Issue 5.1 - Users, Roles, Permissions & Audit Schema):
+  - require_agronomist reads the role from user_roles (User.has_role)
+    instead of the removed users.role column.
 """
 import hashlib
 from datetime import datetime, timezone
@@ -125,7 +129,7 @@ def verify_user_token(
 
 
 def require_agronomist(user: User = Depends(verify_user_token)) -> User:
-    if user.role != "agronomist":
+    if not user.has_role("agronomist"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only agronomists can access this resource",

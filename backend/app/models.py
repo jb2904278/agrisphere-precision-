@@ -57,6 +57,31 @@ ADDED (Story 14, Sub-Issue 14.1 - Agronomist Assignments & Field Inspection Note
   another table, so the service layer enforces that (Sub-Issue 14.2+).
   The matching migration is 0008 (renumbered after Story 7 took 0007).
 
+ADDED (Story 5, Sub-Issue 5.1 - Users, Roles, Permissions & Audit Schema):
+  - users.id is now a UUID (was an integer). Every column that points at a
+    user (farms.owner_user_id, the two assignment columns,
+    field_inspection_notes.agronomist_user_id,
+    inspection_note_read_receipts.reader_user_id) is a UUID too.
+  - Role / roles: one row per role (farmer, agronomist, buyer, admin), UUID
+    key, unique name. The four rows are inserted when the table is created
+    (event below), so tests built with create_all() get them as well.
+  - UserRole / user_roles: links users to roles. PRIMARY KEY (user_id,
+    role_id), so a role can't be given twice. Deleting a user deletes their
+    role links (ON DELETE CASCADE); a role still in use can't be deleted
+    (RESTRICT). It replaces the old users.role column + ck_users_role.
+    User.roles / User.has_role() / User.role_names read it.
+  - users.password_hash: bcrypt hash only. CHECK: 60 characters starting
+    with "$2b$12$", i.e. bcrypt with salt factor (cost) 12, so plain text or
+    a weaker cost is rejected by the database itself. NULL = no password
+    set yet (e.g. accounts that still use an api_token). Also updated_at
+    and last_login_at.
+  - AuditLog / audit_logs: append-only record of mutating actions (actor,
+    action, entity_type, entity_id, details JSON, ip_address, created_at).
+    A trigger rejects every UPDATE and DELETE (Postgres also blocks
+    TRUNCATE). actor_user_id is ON DELETE RESTRICT: a user with audit
+    history can't be deleted, only deactivated.
+  The matching migration is 0009.
+
 sensor_devices: one row per physical IoT probe, holding a HASH of its bearer
 token (never the raw token) so a leaked database dump doesn't leak live
 credentials.
@@ -65,10 +90,14 @@ telemetry_readings: one row per reading. The composite index on
 (device_id, timestamp DESC) is what Criterion 4 requires — it guarantees
 "latest reading for a device" is a single index seek, not a table scan.
 """
+import uuid
+
 from sqlalchemy import (
     Column, Integer, String, Float, Date, DateTime, Boolean, Index, Text,
-    ForeignKey, CheckConstraint, UniqueConstraint, text,
+    ForeignKey, CheckConstraint, UniqueConstraint, text, Uuid, JSON, DDL, event,
 )
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 from .database import Base
 
@@ -302,37 +331,151 @@ class IrrigationRecommendation(Base):
 # Story 14 (Sub-Issue 14.1): Agronomist Assignments & Field Inspection Notes
 # ---------------------------------------------------------------------------
 
-USER_ROLES = ("farmer", "agronomist", "admin")
+# Story 5 (Sub-Issue 5.1): the four platform roles, seeded into `roles`.
+ROLE_DESCRIPTIONS = {
+    "farmer": "Manages their own farms and fields",
+    "agronomist": "Consultant with access to assigned client farms",
+    "buyer": "Sees anonymized regional market data only",
+    "admin": "System management",
+}
+USER_ROLES = tuple(ROLE_DESCRIPTIONS)
+
+# bcrypt with salt factor 12: "$2b$12$" + 22-char salt + 31-char hash = 60 chars
+BCRYPT_COST = 12
+BCRYPT_HASH_LENGTH = 60
 
 # Pest / disease severity rating: 0 = none, 1 = trace, 2 = light,
 # 3 = moderate, 4 = severe, 5 = very severe / crop loss
 SEVERITY_MIN, SEVERITY_MAX = 0, 5
 
 
+class Role(Base):
+    """Sub-Issue 5.1: a platform role (farmer, agronomist, buyer, admin)."""
+    __tablename__ = "roles"
+
+    id = Column(Uuid, primary_key=True, default=uuid.uuid4)
+    name = Column(String(32), unique=True, nullable=False)
+    description = Column(String, nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+
+class UserRole(Base):
+    """Sub-Issue 5.1: gives a user a role. One row per (user, role)."""
+    __tablename__ = "user_roles"
+
+    user_id = Column(Uuid, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    role_id = Column(Uuid, ForeignKey("roles.id", ondelete="RESTRICT"), primary_key=True, index=True)
+    assigned_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    # Admin who gave the role (NULL for seeded / migrated rows)
+    assigned_by = Column(Uuid, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+
+
 class User(Base):
     """
-    Sub-Issue 14.1: a person using the platform (farmer, agronomist or admin).
-    The role is what the agronomist-only endpoints check before returning 403.
+    A person using the platform. Sub-Issue 14.1 created it; Sub-Issue 5.1
+    moved it to a UUID key, moved roles to user_roles and added bcrypt
+    password storage.
     """
     __tablename__ = "users"
 
-    id = Column(Integer, primary_key=True, index=True)
+    id = Column(Uuid, primary_key=True, default=uuid.uuid4)
     email = Column(String, unique=True, nullable=False, index=True)
     full_name = Column(String, nullable=False)
-    role = Column(String, nullable=False)
     # Agronomist's consultancy / company name (NULL for farmers)
     organization_name = Column(String, nullable=True)
+    # bcrypt hash (cost 12) of the password; never the password itself
+    password_hash = Column(String(BCRYPT_HASH_LENGTH), nullable=True)
     # SHA-256 hash of the user's bearer token (never the raw token)
     api_token_hash = Column(String, unique=True, nullable=True)
     is_active = Column(Boolean, default=True, nullable=False, server_default=text("true"))
+    last_login_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+    roles = relationship(
+        "Role",
+        secondary="user_roles",
+        primaryjoin="User.id == UserRole.user_id",
+        secondaryjoin="Role.id == UserRole.role_id",
+        lazy="selectin",
+    )
 
     __table_args__ = (
         CheckConstraint(
-            "role IN (" + ", ".join(f"'{r}'" for r in USER_ROLES) + ")",
-            name="ck_users_role",
+            f"password_hash IS NULL OR (length(password_hash) = {BCRYPT_HASH_LENGTH} "
+            f"AND password_hash LIKE '$2b${BCRYPT_COST}$%')",
+            name="ck_users_password_hash_bcrypt12",
         ),
     )
+
+    @property
+    def role_names(self) -> set:
+        return {r.name for r in self.roles}
+
+    def has_role(self, name: str) -> bool:
+        return name in self.role_names
+
+
+class AuditLog(Base):
+    """
+    Sub-Issue 5.1: append-only log of mutating actions (irrigation override,
+    field deletion, user role change, ...). Rows can be inserted but never
+    updated or deleted (trigger below / migration 0009).
+    """
+    __tablename__ = "audit_logs"
+
+    id = Column(Uuid, primary_key=True, default=uuid.uuid4)
+    # NULL for actions done by the system itself
+    actor_user_id = Column(Uuid, ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
+    action = Column(String(64), nullable=False)          # e.g. "field.delete"
+    entity_type = Column(String(64), nullable=False)     # e.g. "field"
+    entity_id = Column(String, nullable=False)           # e.g. "NORTH-1"
+    details = Column(JSON().with_variant(JSONB, "postgresql"), nullable=True)
+    ip_address = Column(String(45), nullable=True)       # fits IPv6
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+    __table_args__ = (
+        CheckConstraint("length(trim(action)) > 0", name="ck_audit_logs_action_not_blank"),
+        Index("ix_audit_logs_entity", "entity_type", "entity_id"),
+        Index("ix_audit_logs_actor_created_desc", "actor_user_id", created_at.desc()),
+    )
+
+
+@event.listens_for(Role.__table__, "after_create")
+def _seed_roles(target, connection, **_kw):
+    """Insert the four roles whenever `roles` is created (create_all / tests)."""
+    connection.execute(
+        target.insert(),
+        [{"id": uuid.uuid4(), "name": n, "description": d} for n, d in ROLE_DESCRIPTIONS.items()],
+    )
+
+
+# audit_logs is append-only. Same rule as migration 0009, for create_all().
+AUDIT_APPEND_ONLY_MESSAGE = "audit_logs is append-only"
+for _op in ("UPDATE", "DELETE"):
+    event.listen(
+        AuditLog.__table__, "after_create",
+        DDL(
+            f"CREATE TRIGGER trg_audit_logs_no_{_op.lower()} BEFORE {_op} ON audit_logs "
+            f"BEGIN SELECT RAISE(ABORT, '{AUDIT_APPEND_ONLY_MESSAGE}'); END"
+        ).execute_if(dialect="sqlite"),
+    )
+event.listen(
+    AuditLog.__table__, "after_create",
+    DDL(
+        "CREATE OR REPLACE FUNCTION audit_logs_block_changes() RETURNS trigger AS $$ "
+        f"BEGIN RAISE EXCEPTION USING MESSAGE = '{AUDIT_APPEND_ONLY_MESSAGE} (' || TG_OP || ' blocked)'; END; "
+        "$$ LANGUAGE plpgsql; "
+        "CREATE TRIGGER trg_audit_logs_immutable BEFORE UPDATE OR DELETE ON audit_logs "
+        "FOR EACH ROW EXECUTE FUNCTION audit_logs_block_changes(); "
+        "CREATE TRIGGER trg_audit_logs_no_truncate BEFORE TRUNCATE ON audit_logs "
+        "FOR EACH STATEMENT EXECUTE FUNCTION audit_logs_block_changes()"
+    ).execute_if(dialect="postgresql"),
+)
+event.listen(
+    AuditLog.__table__, "after_drop",
+    DDL("DROP FUNCTION IF EXISTS audit_logs_block_changes()").execute_if(dialect="postgresql"),
+)
 
 
 class Farm(Base):
@@ -341,7 +484,7 @@ class Farm(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String, nullable=False)
-    owner_user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    owner_user_id = Column(Uuid, ForeignKey("users.id"), nullable=False, index=True)
     location = Column(String, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
@@ -354,8 +497,8 @@ class AgronomistClientAssignment(Base):
     __tablename__ = "agronomist_client_assignments"
 
     id = Column(Integer, primary_key=True, index=True)
-    agronomist_user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
-    farmer_user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    agronomist_user_id = Column(Uuid, ForeignKey("users.id"), nullable=False)
+    farmer_user_id = Column(Uuid, ForeignKey("users.id"), nullable=False, index=True)
     assigned_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
     revoked_at = Column(DateTime(timezone=True), nullable=True)
 
@@ -391,7 +534,7 @@ class FieldInspectionNote(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     field_id = Column(String, ForeignKey("fields.field_id"), nullable=False)
-    agronomist_user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    agronomist_user_id = Column(Uuid, ForeignKey("users.id"), nullable=False, index=True)
     inspected_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
     observations = Column(Text, nullable=False)
     pest_severity = Column(Integer, nullable=False, default=0, server_default=text("0"))
@@ -436,7 +579,7 @@ class InspectionNoteReadReceipt(Base):
         ForeignKey("field_inspection_notes.id", ondelete="CASCADE"),
         nullable=False,
     )
-    reader_user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    reader_user_id = Column(Uuid, ForeignKey("users.id"), nullable=False, index=True)
     read_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
     __table_args__ = (
