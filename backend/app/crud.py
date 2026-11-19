@@ -57,6 +57,17 @@ ADDED (Story 5, Sub-Issue 5.1 - Users, Roles, Permissions & Audit Schema):
   - User ids are UUIDs now (type hints updated).
   - list_assigned_fields checks the farmer role through user_roles
     (User.roles) instead of the removed users.role column.
+
+ADDED (Story 5, Sub-Issue 5.3 - RBAC Guard Dependencies & Audit Logging Middleware):
+  - create_or_update_field only changes farm_id when the request sets it,
+    so updating a field without farm_id doesn't detach it from its farm.
+  - list_visible_fields: GET /fields for the current user (admin: all
+    active fields; farmer: fields on their own farms; agronomist: fields
+    of actively assigned clients).
+  - farm_owned_by: does this farm belong to this farmer?
+  - deactivate_field: soft delete (is_active = False) for DELETE /fields/{id}.
+  - set_user_roles: replace a user's roles (admin endpoint), recording who
+    assigned them.
 """
 import uuid
 from datetime import datetime, timezone
@@ -182,11 +193,14 @@ def get_history_buckets(
 
 def create_or_update_field(db: Session, field_in: schemas.FieldCreate) -> models.Field:
     db_field = db.query(models.Field).filter(models.Field.field_id == field_in.field_id).first()
+    values = field_in.model_dump()
+    if "farm_id" not in field_in.model_fields_set:
+        values.pop("farm_id")  # not sent: keep the field's current farm
     if db_field:
-        for k, v in field_in.model_dump().items():
+        for k, v in values.items():
             setattr(db_field, k, v)
     else:
-        db_field = models.Field(**field_in.model_dump())
+        db_field = models.Field(**values)
         db.add(db_field)
     db.commit()
     db.refresh(db_field)
@@ -199,6 +213,47 @@ def get_field(db: Session, field_id: str) -> models.Field:
 
 def list_active_fields(db: Session):
     return db.query(models.Field).filter(models.Field.is_active == True).all()
+
+
+def list_visible_fields(db: Session, user: models.User) -> List[models.Field]:
+    """Story 5.3: the active fields this user may see."""
+    if user.has_role("admin"):
+        return list_active_fields(db)
+    visible = {}
+    if user.has_role("farmer"):
+        own = (
+            db.query(models.Field)
+            .join(models.Farm, models.Field.farm_id == models.Farm.id)
+            .filter(models.Farm.owner_user_id == user.id, models.Field.is_active.is_(True))
+            .all()
+        )
+        visible.update({f.field_id: f for f in own})
+    if user.has_role("agronomist"):
+        visible.update({f.field_id: f for f, _farm, _farmer in list_assigned_fields(db, user.id)})
+    return sorted(visible.values(), key=lambda f: f.field_id)
+
+
+def farm_owned_by(db: Session, farm_id: int, user_id: uuid.UUID) -> bool:
+    farm = db.get(models.Farm, farm_id)
+    return farm is not None and farm.owner_user_id == user_id
+
+
+def deactivate_field(db: Session, field: models.Field) -> None:
+    field.is_active = False
+    db.commit()
+
+
+def set_user_roles(
+    db: Session, user: models.User, role_names: List[str], assigned_by: uuid.UUID,
+) -> models.User:
+    """Replace the user's roles with exactly `role_names`."""
+    roles = db.query(models.Role).filter(models.Role.name.in_(role_names)).all()
+    db.query(models.UserRole).filter(models.UserRole.user_id == user.id).delete()
+    db.add_all([models.UserRole(user_id=user.id, role_id=r.id, assigned_by=assigned_by) for r in roles])
+    db.commit()
+    db.refresh(user)
+    db.expire(user, ["roles"])
+    return user
 
 
 def create_weather_forecast(db: Session, forecast_in: schemas.WeatherForecastCreate) -> models.WeatherForecast:

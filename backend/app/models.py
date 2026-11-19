@@ -91,6 +91,13 @@ ADDED (Story 5, Sub-Issue 5.2 - JWT Authentication & Token Lifecycle Service):
     detection). Deleting a user deletes their tokens (ON DELETE CASCADE).
   The matching migration is 0010.
 
+ADDED (Story 5, Sub-Issue 5.3 - RBAC Guard Dependencies & Audit Logging Middleware):
+  - audit_logs.http_method, endpoint (route template, e.g.
+    /api/v1/fields/{field_id}) and status_code, written by the audit
+    middleware for every mutating request. All nullable, so entries written
+    outside an HTTP request still fit. Index on (endpoint, created_at DESC).
+  The matching migration is 0011.
+
 sensor_devices: one row per physical IoT probe, holding a HASH of its bearer
 token (never the raw token) so a leaked database dump doesn't leak live
 credentials.
@@ -441,10 +448,15 @@ class AuditLog(Base):
     entity_id = Column(String, nullable=False)           # e.g. "NORTH-1"
     details = Column(JSON().with_variant(JSONB, "postgresql"), nullable=True)
     ip_address = Column(String(45), nullable=True)       # fits IPv6
+    # Sub-Issue 5.3: the HTTP request that caused the entry (NULL if none)
+    http_method = Column(String(10), nullable=True)      # e.g. "DELETE"
+    endpoint = Column(String(255), nullable=True)        # route template
+    status_code = Column(Integer, nullable=True)         # response status
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
     __table_args__ = (
         CheckConstraint("length(trim(action)) > 0", name="ck_audit_logs_action_not_blank"),
+        Index("ix_audit_logs_endpoint_created_desc", "endpoint", created_at.desc()),
         Index("ix_audit_logs_entity", "entity_type", "entity_id"),
         Index("ix_audit_logs_actor_created_desc", "actor_user_id", created_at.desc()),
     )

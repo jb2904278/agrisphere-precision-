@@ -9,6 +9,12 @@ ADDED (Story 5, Sub-Issue 5.1 - Users, Roles, Permissions & Audit Schema):
 
 ADDED (Story 5, Sub-Issue 5.2 - JWT Authentication & Token Lifecycle Service):
   - Tests sign JWTs with a fixed HS256 test secret (never a real one).
+
+ADDED (Story 5, Sub-Issue 5.3 - RBAC Guard Dependencies & Audit Logging Middleware):
+  - make_user / bearer fixtures and admin_client: a TestClient that sends an
+    admin's JWT on every request. Test modules whose subject isn't auth
+    (crop seasons, recommendations, yield, anomalies) use it as their
+    `client`, because those endpoints now require a logged-in user.
 """
 import os
 # Ensure tests default to SQLite if PostgreSQL is not running
@@ -21,7 +27,8 @@ from fastapi.testclient import TestClient
 
 from app.database import Base, SessionLocal, engine
 from app.main import app
-from app.models import Role, SensorDevice
+from app.models import Role, SensorDevice, User
+from app.services import security
 from app.auth import hash_token
 
 
@@ -54,6 +61,35 @@ def get_role(db_session):
     def _get(name):
         return db_session.query(Role).filter_by(name=name).one()
     return _get
+
+
+@pytest.fixture
+def make_user(db_session, get_role):
+    """Factory: an active user with the given roles (and optional farm-less setup)."""
+    def _make(name, *roles, **extra):
+        user = User(
+            email=f"{name}@test.example", full_name=name.title(),
+            roles=[get_role(r) for r in roles], **extra,
+        )
+        db_session.add(user)
+        db_session.commit()
+        return user
+    return _make
+
+
+@pytest.fixture
+def bearer():
+    """Authorization header carrying a freshly signed access token for `user`."""
+    def _bearer(user):
+        return {"Authorization": f"Bearer {security.create_access_token(user)}"}
+    return _bearer
+
+
+@pytest.fixture
+def admin_client(make_user, bearer):
+    """TestClient authenticated as an admin (sees and may change every field)."""
+    admin = make_user("fixture-admin", "admin")
+    return TestClient(app, headers=bearer(admin))
 
 
 @pytest.fixture

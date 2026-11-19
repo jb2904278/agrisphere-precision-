@@ -74,6 +74,12 @@ ADDED (Story 5, Sub-Issue 5.2 - JWT Authentication & Token Lifecycle Service):
   - TokenPairOut: body of POST /auth/login and POST /auth/refresh
     (access_token, refresh_token, token_type "bearer", expires_in seconds).
   - RefreshRequest: POST /auth/refresh body; only refresh_token is allowed.
+
+ADDED (Story 5, Sub-Issue 5.3 - RBAC Guard Dependencies & Audit Logging Middleware):
+  - FieldCreate.farm_id (optional): the farm the field belongs to. A farmer
+    may only create fields on their own farm.
+  - UserAdminOut / UserRolesUpdate: GET /admin/users and
+    PUT /admin/users/{id}/roles (roles: 1-4 unique role names).
 """
 import uuid
 from datetime import date, datetime, timedelta, timezone
@@ -173,6 +179,8 @@ class FieldCreate(BaseModel):
     irrigation_flow_rate_lph: float = Field(25000.0, gt=0, description="Pump flow rate in Liters/Hour")
     application_efficiency: float = Field(0.90, gt=0.1, le=1.0, description="Irrigation application efficiency")
     is_active: bool = True
+    # Story 5.3: owning farm (farms.id). Farmers must set it to one of their farms.
+    farm_id: Optional[int] = Field(None, description="Farm this field belongs to")
 
 
 class FieldOut(FieldCreate):
@@ -616,3 +624,36 @@ class RefreshRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     refresh_token: str = Field(..., min_length=1, max_length=4096)
+
+
+# ---------------------------------------------------------------------------
+# Story 5 (Sub-Issue 5.3): admin user management
+# ---------------------------------------------------------------------------
+
+RoleNameLiteral = Literal["farmer", "agronomist", "buyer", "admin"]
+
+
+class UserAdminOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    email: str
+    full_name: str
+    organization_name: Optional[str] = None
+    is_active: bool
+    roles: List[str]
+    last_login_at: Optional[datetime] = None
+
+
+class UserRolesUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    roles: List[RoleNameLiteral] = Field(..., min_length=1, max_length=4)
+
+    @field_validator("roles")
+    @classmethod
+    def _unique(cls, v):
+        if len(set(v)) != len(v):
+            raise ValueError("roles must not repeat")
+        return v
+

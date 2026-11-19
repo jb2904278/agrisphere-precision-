@@ -16,11 +16,14 @@ ADDED (Story 5, Sub-Issue 5.2 - JWT Authentication & Token Lifecycle Service):
     - 422: missing field or extra keys.
   Every 401 carries "WWW-Authenticate: Bearer". A server without JWT
   settings answers 500 instead of issuing unsigned or weak tokens.
+
+FIXES (Story 5, Sub-Issue 5.3): the OAuth2 scheme now lives in app/auth.py
+(shared by get_current_user), so it is no longer defined here.
 """
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
+from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 
 from app import schemas
@@ -29,9 +32,6 @@ from app.services import token_service
 from app.services.security import AuthConfigError, TokenError
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
-
-# Lets Swagger's "Authorize" button log in through /login (used by Sub-Issue 5.3)
-oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login", auto_error=False)
 
 
 def _unauthorized(detail: str) -> HTTPException:

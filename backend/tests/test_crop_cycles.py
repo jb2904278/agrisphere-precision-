@@ -17,6 +17,10 @@ FIXES (Story 12):
     140-day corn reference season (Mid-Season starts on day 60).
   - [History of completed seasons] History now defaults to completed seasons
     only, so state checks here use `?status=all`.
+
+FIXES (Story 5, Sub-Issue 5.3 - RBAC Guard Dependencies & Audit Logging Middleware):
+  - These endpoints now require a logged-in user, so this module's `client`
+    is the admin-authenticated admin_client from conftest.
 """
 import concurrent.futures
 from datetime import date, timedelta
@@ -26,6 +30,12 @@ from sqlalchemy.exc import IntegrityError
 
 from app.models import CropSeason, Field
 from app.services.crop_phenology import compute_growth_stage
+
+
+@pytest.fixture
+def client(admin_client):
+    """Story 5.3: endpoints need a logged-in user; act as an admin."""
+    return admin_client
 
 BASE = "/api/v1/fields/field-A/crops"
 

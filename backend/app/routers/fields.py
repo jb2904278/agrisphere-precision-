@@ -1,12 +1,28 @@
 """
 Fields and Weather Router — Management endpoints for field agronomic configuration and weather data.
+
+ADDED (Story 5, Sub-Issue 5.3 - RBAC Guard Dependencies & Audit Logging Middleware):
+  Every endpoint now needs a logged-in user (401 otherwise); buyers get 403.
+  - POST /fields: farmers and admins. A farmer must put the field on one of
+    their own farms and may only update fields they own.
+  - GET /fields: only the fields the user may see (own / assigned clients /
+    all for admin).
+  - GET /fields/{id}, GET /fields/{id}/historical-analysis: field readers
+    (owner farmer, assigned agronomist, admin).
+  - DELETE /fields/{id} (new): soft delete (is_active = False) by the owner
+    farmer or an admin; 204. Audited as "field.delete".
+  - POST /weather/forecast: write access to the forecast's field.
 """
 from typing import List
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy.orm import Session
 
+from app.auth import (
+    FIELD_READERS, FIELD_WRITERS, RoleName, check_field_access,
+    require_field_read, require_field_write, require_roles,
+)
 from app.database import get_db
-from app import crud, schemas
+from app import crud, models, schemas
 
 router = APIRouter(prefix="/api/v1", tags=["fields_and_weather"])
 
@@ -17,7 +33,21 @@ router = APIRouter(prefix="/api/v1", tags=["fields_and_weather"])
     status_code=status.HTTP_201_CREATED,
     summary="Register or update a field with its agronomic parameters",
 )
-def create_or_update_field(field_in: schemas.FieldCreate, db: Session = Depends(get_db)):
+def create_or_update_field(
+    field_in: schemas.FieldCreate,
+    user: models.User = Depends(require_roles(*FIELD_WRITERS)),
+    db: Session = Depends(get_db),
+):
+    if not user.has_role(RoleName.ADMIN.value):
+        existing = crud.get_field(db, field_in.field_id)
+        if existing is not None:
+            check_field_access(db, user, field_in.field_id, write=True)
+        farm_id = field_in.farm_id if "farm_id" in field_in.model_fields_set else (existing.farm_id if existing else None)
+        if farm_id is None or not crud.farm_owned_by(db, farm_id, user.id):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Farmers can only create or move fields onto one of their own farms",
+            )
     return crud.create_or_update_field(db, field_in)
 
 
@@ -27,8 +57,11 @@ def create_or_update_field(field_in: schemas.FieldCreate, db: Session = Depends(
     status_code=status.HTTP_200_OK,
     summary="List all active fields",
 )
-def list_fields(db: Session = Depends(get_db)):
-    return crud.list_active_fields(db)
+def list_fields(
+    user: models.User = Depends(require_roles(*FIELD_READERS)),
+    db: Session = Depends(get_db),
+):
+    return crud.list_visible_fields(db, user)
 
 
 @router.get(
@@ -36,6 +69,7 @@ def list_fields(db: Session = Depends(get_db)):
     response_model=schemas.FieldOut,
     status_code=status.HTTP_200_OK,
     summary="Get field configuration by ID",
+    dependencies=[Depends(require_field_read)],
 )
 def get_field(field_id: str, db: Session = Depends(get_db)):
     field = crud.get_field(db, field_id)
@@ -47,13 +81,33 @@ def get_field(field_id: str, db: Session = Depends(get_db)):
     return field
 
 
+@router.delete(
+    "/fields/{field_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Deactivate (soft delete) a field",
+    name="field.delete",
+    dependencies=[Depends(require_field_write)],
+)
+def delete_field(field_id: str, db: Session = Depends(get_db)):
+    field = crud.get_field(db, field_id)
+    if field is None or not field.is_active:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Field '{field_id}' not found.")
+    crud.deactivate_field(db, field)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @router.post(
     "/weather/forecast",
     response_model=schemas.WeatherForecastOut,
     status_code=status.HTTP_201_CREATED,
     summary="Record daily weather forecast & ET0 data for a field",
 )
-def create_weather_forecast(forecast_in: schemas.WeatherForecastCreate, db: Session = Depends(get_db)):
+def create_weather_forecast(
+    forecast_in: schemas.WeatherForecastCreate,
+    user: models.User = Depends(require_roles(*FIELD_WRITERS)),
+    db: Session = Depends(get_db),
+):
+    check_field_access(db, user, forecast_in.field_id, write=True)
     return crud.create_weather_forecast(db, forecast_in)
 
 
@@ -74,6 +128,7 @@ KNOWN_FIELDS_CONFIG = {
     response_model=schemas.HistoricalAnalysisResponse,
     status_code=status.HTTP_200_OK,
     summary='Get multi-layer soil moisture and irrigation historical analysis',
+    dependencies=[Depends(require_field_read)],
 )
 def get_field_historical_analysis(
     field_id: str,

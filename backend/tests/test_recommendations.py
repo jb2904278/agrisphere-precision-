@@ -14,6 +14,10 @@ Additional validations:
 - Pure-weather water balance fallback when sensor readings are unavailable or quarantined.
 - Complete scientific explanation breakdown (Dr, Today's ETc, Rain Credit, Net Water Need).
 - REST API endpoints for on-demand generation, latest lookup, and batch run.
+
+FIXES (Story 5, Sub-Issue 5.3 - RBAC Guard Dependencies & Audit Logging Middleware):
+  - These endpoints now require a logged-in user, so this module's `client`
+    is the admin-authenticated admin_client from conftest.
 """
 import time
 import pytest
@@ -27,6 +31,12 @@ from app.services.recommendation_engine import (
     get_crop_coefficient,
 )
 from app.services.batch_pipeline import run_daily_batch_scoring
+
+
+@pytest.fixture
+def client(admin_client):
+    """Story 5.3: endpoints need a logged-in user; act as an admin."""
+    return admin_client
 
 
 @pytest.fixture
