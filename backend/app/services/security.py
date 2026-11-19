@@ -32,6 +32,14 @@ refresh-token lifecycle lives in services/token_service.py).
     ACCESS_TOKEN_EXPIRE_MINUTES  default 1440 (24 h)
     REFRESH_TOKEN_EXPIRE_DAYS    default 7
     JWT_ISSUER / JWT_AUDIENCE    default naa-irrigation-api / naa-irrigation-clients
+
+FIXES (Story 5, Sub-Issue 5.4 - Security Test Suite):
+  - bcrypt only uses the first 72 bytes of a password, and bcrypt 5 raises
+    ValueError for anything longer. hash_password now raises a clear
+    PasswordTooLongError (a ValueError) instead of a bare bcrypt error, so a
+    future register / reset endpoint can turn it into a 422 rather than a
+    500. verify_password returns False for an over-long password (login
+    answers 401, never 500).
 """
 import os
 import uuid
@@ -44,6 +52,7 @@ import bcrypt
 import jwt
 
 BCRYPT_ROUNDS = 12
+MAX_PASSWORD_BYTES = 72  # bcrypt ignores / rejects anything past this
 MIN_HMAC_SECRET_LENGTH = 32
 SUPPORTED_ALGORITHMS = ("HS256", "RS256")
 ACCESS, REFRESH = "access", "refresh"
@@ -60,8 +69,15 @@ class TokenError(Exception):
 
 # --- passwords ---------------------------------------------------------------
 
+class PasswordTooLongError(ValueError):
+    """The password is longer than bcrypt's 72-byte limit."""
+
+
 def hash_password(password: str) -> str:
-    return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt(rounds=BCRYPT_ROUNDS)).decode()
+    raw = password.encode("utf-8")
+    if len(raw) > MAX_PASSWORD_BYTES:
+        raise PasswordTooLongError(f"Password must be at most {MAX_PASSWORD_BYTES} bytes")
+    return bcrypt.hashpw(raw, bcrypt.gensalt(rounds=BCRYPT_ROUNDS)).decode()
 
 
 _DUMMY_HASH = hash_password("timing-equaliser-not-a-real-password")
@@ -69,8 +85,11 @@ _DUMMY_HASH = hash_password("timing-equaliser-not-a-real-password")
 
 def verify_password(password: str, password_hash: Optional[str]) -> bool:
     candidate = (password_hash or _DUMMY_HASH).encode("utf-8")
+    raw = password.encode("utf-8")
+    if len(raw) > MAX_PASSWORD_BYTES:  # could never have been hashed
+        return False
     try:
-        matches = bcrypt.checkpw(password.encode("utf-8"), candidate)
+        matches = bcrypt.checkpw(raw, candidate)
     except ValueError:  # stored value isn't a bcrypt hash
         return False
     return matches and password_hash is not None
