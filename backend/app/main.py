@@ -4,12 +4,14 @@
 # agronomist router (GET /api/v1/agronomist/portfolio).
 # ADDED (Story 14, Sub-Issue 14.3 - Field Inspection Notes API): registered
 # the inspections router (POST / GET /api/v1/fields/{id}/inspections).
+# ADDED (Story 5, Sub-Issue 5.2 - JWT Authentication & Token Lifecycle Service):
+# registered the auth router (POST /api/v1/auth/login, POST /api/v1/auth/refresh).
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from .database import Base, engine
 from .routers import (
-    telemetry, recommendations, fields, crop_seasons, anomalies, yield_forecasts, agronomist, inspections,
+    telemetry, recommendations, fields, crop_seasons, anomalies, yield_forecasts, agronomist, inspections, auth,
 )
 
 # In production, table creation is handled by Alembic migrations
@@ -35,6 +37,7 @@ app.include_router(anomalies.router)
 app.include_router(yield_forecasts.router)
 app.include_router(agronomist.router)
 app.include_router(inspections.router)
+app.include_router(auth.router)
 
 
 

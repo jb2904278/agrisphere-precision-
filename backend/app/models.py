@@ -82,6 +82,15 @@ ADDED (Story 5, Sub-Issue 5.1 - Users, Roles, Permissions & Audit Schema):
     history can't be deleted, only deactivated.
   The matching migration is 0009.
 
+ADDED (Story 5, Sub-Issue 5.2 - JWT Authentication & Token Lifecycle Service):
+  - RefreshToken / refresh_tokens: one row per refresh token issued. id is
+    the token's jti claim (the signed JWT itself is not stored).
+    revoked_at NULL = still usable. On /auth/refresh the old row is revoked
+    and replaced_by_id points at the new one (rotation); presenting a
+    revoked token again revokes all of that user's tokens (reuse
+    detection). Deleting a user deletes their tokens (ON DELETE CASCADE).
+  The matching migration is 0010.
+
 sensor_devices: one row per physical IoT probe, holding a HASH of its bearer
 token (never the raw token) so a leaked database dump doesn't leak live
 credentials.
@@ -476,6 +485,29 @@ event.listen(
     AuditLog.__table__, "after_drop",
     DDL("DROP FUNCTION IF EXISTS audit_logs_block_changes()").execute_if(dialect="postgresql"),
 )
+
+
+class RefreshToken(Base):
+    """Sub-Issue 5.2: an issued refresh token (id = its jti claim)."""
+    __tablename__ = "refresh_tokens"
+
+    id = Column(Uuid, primary_key=True, default=uuid.uuid4)
+    user_id = Column(Uuid, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    issued_at = Column(DateTime(timezone=True), nullable=False)
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+    revoked_at = Column(DateTime(timezone=True), nullable=True)
+    # The token that replaced this one when it was used on /auth/refresh
+    replaced_by_id = Column(Uuid, ForeignKey("refresh_tokens.id", ondelete="SET NULL"), nullable=True)
+    user_agent = Column(String(255), nullable=True)
+    ip_address = Column(String(45), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint("expires_at > issued_at", name="ck_refresh_tokens_expires_after_issued"),
+        CheckConstraint(
+            "revoked_at IS NULL OR revoked_at >= issued_at",
+            name="ck_refresh_tokens_revoked_after_issued",
+        ),
+    )
 
 
 class Farm(Base):

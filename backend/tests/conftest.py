@@ -6,10 +6,15 @@ FIXES (Story 1 audit):
 ADDED (Story 5, Sub-Issue 5.1 - Users, Roles, Permissions & Audit Schema):
   - get_role fixture: looks up a seeded Role by name, so tests can build
     users with User(..., roles=[get_role("farmer")]).
+
+ADDED (Story 5, Sub-Issue 5.2 - JWT Authentication & Token Lifecycle Service):
+  - Tests sign JWTs with a fixed HS256 test secret (never a real one).
 """
 import os
 # Ensure tests default to SQLite if PostgreSQL is not running
 os.environ.setdefault("DATABASE_URL", "sqlite:///./test.db")
+os.environ.setdefault("JWT_ALGORITHM", "HS256")
+os.environ.setdefault("JWT_SECRET_KEY", "test-only-secret-key-0123456789abcdef")
 
 import pytest
 from fastapi.testclient import TestClient

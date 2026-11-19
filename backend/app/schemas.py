@@ -69,6 +69,11 @@ ADDED (Story 5, Sub-Issue 5.1 - Users, Roles, Permissions & Audit Schema):
   - User ids are UUIDs: PortfolioFieldOut.farmer_user_id,
     PortfolioResponse.agronomist_user_id and InspectionNoteOut.agronomist_user_id
     are uuid.UUID (sent as strings in JSON).
+
+ADDED (Story 5, Sub-Issue 5.2 - JWT Authentication & Token Lifecycle Service):
+  - TokenPairOut: body of POST /auth/login and POST /auth/refresh
+    (access_token, refresh_token, token_type "bearer", expires_in seconds).
+  - RefreshRequest: POST /auth/refresh body; only refresh_token is allowed.
 """
 import uuid
 from datetime import date, datetime, timedelta, timezone
@@ -594,3 +599,20 @@ class InspectionNoteOut(BaseModel):
     recommended_actions: Optional[str] = None
     growth_stage_observed: Optional[str] = None
     created_at: Optional[datetime] = None
+
+
+# ---------------------------------------------------------------------------
+# Story 5 (Sub-Issue 5.2): JWT authentication
+# ---------------------------------------------------------------------------
+
+class TokenPairOut(BaseModel):
+    access_token: str
+    refresh_token: str
+    token_type: Literal["bearer"] = "bearer"
+    expires_in: int = Field(..., description="Seconds until the access token expires")
+
+
+class RefreshRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    refresh_token: str = Field(..., min_length=1, max_length=4096)
