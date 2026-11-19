@@ -10,16 +10,26 @@ System-management endpoints. Admin role only: 401 without a valid token,
       own admin role (so the system can't lose its last admin by accident).
     - Audited as "user.role_change"; the old roles are added to the audit
       entry's details.
+
+ADDED (Story 5, Sub-Issue 5.5 - Password Complexity Policy & Buyer Market Data):
+  POST /api/v1/admin/users   body: email, full_name, organization_name?,
+                             password, roles
+    - Creates an account. The password must pass the password policy
+      (422 lists every problem); it is stored only as a bcrypt-12 hash.
+    - 409 if the email is already used (case-insensitive).
+    - Audited as "user.create" (the password is redacted in the log).
 """
 import uuid
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app import crud, models, schemas
 from app.auth import RoleName, require_admin
 from app.database import get_db
+from app.services.security import hash_password
 
 router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
 
@@ -66,4 +76,34 @@ def change_user_roles(
     before = sorted(user.role_names)
     crud.set_user_roles(db, user, body.roles, assigned_by=admin.id)
     request.state.audit_details = {"roles_before": before, "roles_after": sorted(body.roles)}
+    return _out(user)
+
+
+@router.post(
+    "/users",
+    response_model=schemas.UserAdminOut,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create a user with a policy-checked password",
+    name="user.create",
+)
+def create_user(
+    body: schemas.UserCreate,
+    request: Request,
+    admin: models.User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    taken = db.query(models.User.id).filter(func.lower(models.User.email) == body.email).first()
+    if taken:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="A user with this email already exists")
+
+    user = models.User(
+        email=body.email,
+        full_name=body.full_name,
+        organization_name=body.organization_name,
+        password_hash=hash_password(body.password),
+    )
+    db.add(user)
+    db.flush()
+    crud.set_user_roles(db, user, body.roles, assigned_by=admin.id)
+    request.state.audit_details = {"created_user_id": str(user.id), "roles": sorted(body.roles)}
     return _out(user)

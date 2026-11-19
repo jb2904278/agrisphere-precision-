@@ -80,6 +80,15 @@ ADDED (Story 5, Sub-Issue 5.3 - RBAC Guard Dependencies & Audit Logging Middlewa
     may only create fields on their own farm.
   - UserAdminOut / UserRolesUpdate: GET /admin/users and
     PUT /admin/users/{id}/roles (roles: 1-4 unique role names).
+
+ADDED (Story 5, Sub-Issue 5.5 - Password Complexity Policy & Buyer Market Data):
+  - UserCreate: POST /admin/users body. The password must pass the
+    password policy (services/password_policy.py), checked against the
+    new user's email and name; otherwise 422 listing every problem.
+  - PasswordChange: PUT /auth/password body (current + new password; the
+    new one must pass the policy and differ from the current one).
+  - MarketRegionRow / MarketSummaryOut: GET /market/regional-summary,
+    aggregates only (no field ids, farm names or owners).
 """
 import uuid
 from datetime import date, datetime, timedelta, timezone
@@ -657,3 +666,72 @@ class UserRolesUpdate(BaseModel):
             raise ValueError("roles must not repeat")
         return v
 
+
+
+# --- Story 5, Sub-Issue 5.5: user creation, password change, buyer market data ---
+
+def _policy_check(password: str, email: Optional[str], full_name: Optional[str]) -> None:
+    from .services.password_policy import check_password
+    problems = check_password(password, email=email, full_name=full_name)
+    if problems:
+        raise ValueError("password " + "; password ".join(problems))
+
+
+class UserCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: str = Field(..., min_length=3, max_length=254, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+    full_name: str = Field(..., min_length=1, max_length=200)
+    organization_name: Optional[str] = Field(None, max_length=200)
+    password: str = Field(..., max_length=256)
+    roles: List[RoleNameLiteral] = Field(..., min_length=1, max_length=4)
+
+    @field_validator("email")
+    @classmethod
+    def _normalise_email(cls, v):
+        return v.strip().lower()
+
+    @field_validator("roles")
+    @classmethod
+    def _unique(cls, v):
+        if len(set(v)) != len(v):
+            raise ValueError("roles must not repeat")
+        return v
+
+    @model_validator(mode="after")
+    def _strong_password(self):
+        _policy_check(self.password, self.email, self.full_name)
+        return self
+
+
+class PasswordChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    current_password: str = Field(..., min_length=1, max_length=256)
+    new_password: str = Field(..., max_length=256)
+
+    @model_validator(mode="after")
+    def _different(self):
+        if self.new_password == self.current_password:
+            raise ValueError("new_password must be different from current_password")
+        return self
+
+
+class MarketRegionRow(BaseModel):
+    region: str
+    crop_type: str
+    farm_count: int
+    field_count: int
+    total_area_ha: float
+    forecast_field_count: int
+    avg_predicted_yield_t_per_ha: Optional[float] = None
+    expected_tonnage_p50: Optional[float] = None
+    harvest_window_start: Optional[date] = None
+    harvest_window_end: Optional[date] = None
+
+
+class MarketSummaryOut(BaseModel):
+    generated_at: datetime
+    min_farmers_per_group: int
+    suppressed_groups: int
+    regions: List[MarketRegionRow]

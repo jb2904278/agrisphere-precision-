@@ -4,7 +4,7 @@ cross-tenant rejection.
   - Route inventory: every /api/v1 route in the OpenAPI schema, except the
     deliberately public ones (PUBLIC, each with a reason), answers 401
     without a token. A new endpoint someone forgets to guard fails here.
-  - Buyers can't reach any data endpoint (no 2xx, no 500 anywhere).
+  - Buyers can't reach any data endpoint outside BUYER_ALLOWED (no 2xx, no 500).
   - Farmer Bob gets 403 on every field-scoped and device-scoped route of
     Alice's field, and the response never contains her data.
   - Ids smuggled in the request body (weather forecast field_id, a field
@@ -14,6 +14,12 @@ cross-tenant rejection.
   - Role x action matrix: the expected status for every role on read,
     write, delete, admin and agronomist-only actions (the RBAC spec).
   - Non-admins can't change roles, including their own.
+
+FIXES (Story 5, Sub-Issue 5.5 - Password Complexity Policy & Buyer Market Data):
+  - Buyers now have exactly the routes in BUYER_ALLOWED (the anonymized
+    market summary, and changing their own password); every other route
+    still gives them no 2xx.
+  - The role matrix gains a "market" column (buyer and admin only).
 """
 import re
 import uuid
@@ -73,7 +79,18 @@ def test_every_route_requires_a_token(client, tenants, method, path):
     assert res.status_code == 401, f"{method} {path} answered {res.status_code} without a token"
 
 
-@pytest.mark.parametrize("method,path", _protected_routes())
+# What a buyer is allowed to reach (Story 5: "Buyer accesses anonymized regional market data").
+BUYER_ALLOWED = {
+    ("GET", "/api/v1/market/regional-summary"),
+    ("PUT", "/api/v1/auth/password"),       # their own account only
+}
+
+
+def test_buyer_allowlist_only_lists_real_routes():
+    assert BUYER_ALLOWED <= set(_api_routes())
+
+
+@pytest.mark.parametrize("method,path", [r for r in _protected_routes() if r not in BUYER_ALLOWED])
 def test_buyer_reaches_no_data_endpoint(client, tenants, as_, make_device, method, path):
     make_device("probe-A1", "A1", "probe-secret")
     res = client.request(method, _fill(path), headers=as_("bea"))
@@ -223,14 +240,15 @@ ACTIONS = {
     "list_users": ("GET", "/api/v1/admin/users", None),
     "portfolio": ("GET", "/api/v1/agronomist/portfolio", None),
     "benchmark": ("GET", "/api/v1/anomalies/benchmark", None),
+    "market": ("GET", "/api/v1/market/regional-summary", None),
 }
 MATRIX = {
-    #          list  read  write delete users portfolio benchmark
-    "alice": (200,  200,  201,  204,   403,  403,      403),
-    "dana":  (200,  200,  403,  403,   403,  200,      403),
-    "omar":  (200,  403,  403,  403,   403,  200,      403),
-    "bea":   (403,  403,  403,  403,   403,  403,      403),
-    "ada":   (200,  200,  201,  204,   200,  403,      200),
+    #          list  read  write delete users portfolio benchmark market
+    "alice": (200,  200,  201,  204,   403,  403,      403,      403),
+    "dana":  (200,  200,  403,  403,   403,  200,      403,      403),
+    "omar":  (200,  403,  403,  403,   403,  200,      403,      403),
+    "bea":   (403,  403,  403,  403,   403,  403,      403,      200),
+    "ada":   (200,  200,  201,  204,   200,  403,      200,      200),
 }
 CASES = [(who, action, expected)
          for who, row in MATRIX.items()

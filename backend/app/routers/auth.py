@@ -19,17 +19,28 @@ ADDED (Story 5, Sub-Issue 5.2 - JWT Authentication & Token Lifecycle Service):
 
 FIXES (Story 5, Sub-Issue 5.3): the OAuth2 scheme now lives in app/auth.py
 (shared by get_current_user), so it is no longer defined here.
+
+ADDED (Story 5, Sub-Issue 5.5 - Password Complexity Policy & Buyer Market Data):
+  PUT /api/v1/auth/password   (JSON {"current_password", "new_password"}, logged in)
+    - 204: password changed. The new password must pass the password
+      policy (422 lists every problem, including "contains your name or
+      email"). Every refresh token of the user is revoked, so other
+      devices must log in again (their access tokens run out within 24 h).
+    - 400 if current_password is wrong (or the account has no password).
+    - Audited; both passwords are redacted in the log.
 """
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 
-from app import schemas
+from app import models, schemas
+from app.auth import get_current_user
 from app.database import get_db
 from app.services import token_service
-from app.services.security import AuthConfigError, TokenError
+from app.services.password_policy import check_password
+from app.services.security import AuthConfigError, TokenError, hash_password, verify_password
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 
@@ -97,3 +108,31 @@ def refresh(
         db.rollback()
         raise _not_configured()
     return schemas.TokenPairOut(**vars(pair))
+
+
+@router.put(
+    "/password",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Change your own password (policy-checked); logs out other sessions",
+    name="user.password_change",
+)
+def change_password(
+    body: schemas.PasswordChange,
+    user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if not verify_password(body.current_password, user.password_hash):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Current password is incorrect")
+
+    problems = check_password(body.new_password, email=user.email, full_name=user.full_name)
+    if problems:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=[{"loc": ["body", "new_password"], "msg": f"password {p}", "type": "password_policy"}
+                    for p in problems],
+        )
+
+    user.password_hash = hash_password(body.new_password)
+    token_service.revoke_all_for_user(db, user.id)
+    db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

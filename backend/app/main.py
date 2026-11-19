@@ -9,6 +9,8 @@
 # ADDED (Story 5, Sub-Issue 5.3 - RBAC Guard Dependencies & Audit Logging Middleware):
 # registered the admin router (/api/v1/admin/...) and AuditMiddleware, which
 # writes an audit_logs row for every POST / PUT / PATCH / DELETE under /api/.
+# ADDED (Story 5, Sub-Issue 5.5 - Password Complexity Policy & Buyer Market Data):
+# registered the market router (GET /api/v1/market/regional-summary, buyers/admins).
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -16,6 +18,7 @@ from .database import Base, engine
 from .middleware.audit import AuditMiddleware
 from .routers import (
     telemetry, recommendations, fields, crop_seasons, anomalies, yield_forecasts, agronomist, inspections, auth, admin,
+    market,
 )
 
 # In production, table creation is handled by Alembic migrations
@@ -43,6 +46,7 @@ app.include_router(agronomist.router)
 app.include_router(inspections.router)
 app.include_router(auth.router)
 app.include_router(admin.router)
+app.include_router(market.router)
 app.add_middleware(AuditMiddleware)
 
 
