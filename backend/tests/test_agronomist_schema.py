@@ -12,7 +12,13 @@ inspection_note_read_receipts.
     severity is limited to 0-5, observations can't be blank, the field must
     exist.
   - read receipts: one per (note, reader), deleted along with their note.
+
+FIXES (Story 5, Sub-Issue 5.1 - Users, Roles, Permissions & Audit Schema):
+  - Roles now live in user_roles and user ids are UUIDs: users are built with
+    roles=[get_role(...)], role checks read User.role_names, an unknown role
+    is an FK error on user_roles, and "unknown owner" uses a random UUID.
 """
+import uuid
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -25,19 +31,20 @@ from app.models import (
     FieldInspectionNote,
     InspectionNoteReadReceipt,
     User,
+    UserRole,
 )
 
 
 @pytest.fixture
-def portfolio(db_session):
+def portfolio(db_session, get_role):
     """
     Two farmers (Alice is a client of agronomist Dana, Bob is not), one farm
     each, and two fields on Alice's farm plus one on Bob's.
     """
-    alice = User(email="alice@farm.test", full_name="Alice Farmer", role="farmer")
-    bob = User(email="bob@farm.test", full_name="Bob Farmer", role="farmer")
+    alice = User(email="alice@farm.test", full_name="Alice Farmer", roles=[get_role("farmer")])
+    bob = User(email="bob@farm.test", full_name="Bob Farmer", roles=[get_role("farmer")])
     dana = User(
-        email="dana@agro.test", full_name="Dana Agronomist", role="agronomist",
+        email="dana@agro.test", full_name="Dana Agronomist", roles=[get_role("agronomist")],
         organization_name="GreenField Consulting",
     )
     db_session.add_all([alice, bob, dana])
@@ -74,22 +81,22 @@ def note(agronomist_id, field_id="field-A1", **overrides):
 # --- users -----------------------------------------------------------------
 
 def test_user_roles_are_stored(db_session, portfolio):
-    roles = {u.email: u.role for u in db_session.query(User).all()}
+    roles = {u.email: u.role_names for u in db_session.query(User).all()}
     assert roles == {
-        "alice@farm.test": "farmer",
-        "bob@farm.test": "farmer",
-        "dana@agro.test": "agronomist",
+        "alice@farm.test": {"farmer"},
+        "bob@farm.test": {"farmer"},
+        "dana@agro.test": {"agronomist"},
     }
 
 
-def test_unknown_role_is_rejected(db_session):
-    db_session.add(User(email="x@test", full_name="X", role="superuser"))
+def test_unknown_role_is_rejected(db_session, portfolio):
+    db_session.add(UserRole(user_id=portfolio["alice"].id, role_id=uuid.uuid4()))
     with pytest.raises(IntegrityError):
         db_session.commit()
 
 
-def test_duplicate_email_is_rejected(db_session, portfolio):
-    db_session.add(User(email="alice@farm.test", full_name="Alice Again", role="farmer"))
+def test_duplicate_email_is_rejected(db_session, portfolio, get_role):
+    db_session.add(User(email="alice@farm.test", full_name="Alice Again", roles=[get_role("farmer")]))
     with pytest.raises(IntegrityError):
         db_session.commit()
 
@@ -101,7 +108,7 @@ def test_user_is_active_by_default(db_session, portfolio):
 # --- farms / fields ----------------------------------------------------------
 
 def test_farm_for_unknown_owner_is_rejected(db_session):
-    db_session.add(Farm(name="Ghost Farm", owner_user_id=9999))
+    db_session.add(Farm(name="Ghost Farm", owner_user_id=uuid.uuid4()))
     with pytest.raises(IntegrityError):
         db_session.commit()
 
@@ -183,7 +190,7 @@ def test_revoked_before_assigned_is_rejected(db_session, portfolio):
 
 def test_assignment_for_unknown_user_is_rejected(db_session, portfolio):
     db_session.add(AgronomistClientAssignment(
-        agronomist_user_id=portfolio["dana"].id, farmer_user_id=9999,
+        agronomist_user_id=portfolio["dana"].id, farmer_user_id=uuid.uuid4(),
     ))
     with pytest.raises(IntegrityError):
         db_session.commit()

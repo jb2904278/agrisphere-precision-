@@ -64,7 +64,33 @@ ADDED (Story 14, Sub-Issue 14.3 - Field Inspection Notes API):
     timezone, can't be in the future (5 min clock skew allowed), is stored
     in UTC, and defaults to now. The author comes from the token, not the body.
   - InspectionNoteOut: one note, including the author's name.
+
+ADDED (Story 5, Sub-Issue 5.1 - Users, Roles, Permissions & Audit Schema):
+  - User ids are UUIDs: PortfolioFieldOut.farmer_user_id,
+    PortfolioResponse.agronomist_user_id and InspectionNoteOut.agronomist_user_id
+    are uuid.UUID (sent as strings in JSON).
+
+ADDED (Story 5, Sub-Issue 5.2 - JWT Authentication & Token Lifecycle Service):
+  - TokenPairOut: body of POST /auth/login and POST /auth/refresh
+    (access_token, refresh_token, token_type "bearer", expires_in seconds).
+  - RefreshRequest: POST /auth/refresh body; only refresh_token is allowed.
+
+ADDED (Story 5, Sub-Issue 5.3 - RBAC Guard Dependencies & Audit Logging Middleware):
+  - FieldCreate.farm_id (optional): the farm the field belongs to. A farmer
+    may only create fields on their own farm.
+  - UserAdminOut / UserRolesUpdate: GET /admin/users and
+    PUT /admin/users/{id}/roles (roles: 1-4 unique role names).
+
+ADDED (Story 5, Sub-Issue 5.5 - Password Complexity Policy & Buyer Market Data):
+  - UserCreate: POST /admin/users body. The password must pass the
+    password policy (services/password_policy.py), checked against the
+    new user's email and name; otherwise 422 listing every problem.
+  - PasswordChange: PUT /auth/password body (current + new password; the
+    new one must pass the policy and differ from the current one).
+  - MarketRegionRow / MarketSummaryOut: GET /market/regional-summary,
+    aggregates only (no field ids, farm names or owners).
 """
+import uuid
 from datetime import date, datetime, timedelta, timezone
 from typing import Annotated, List, Literal, Optional, Union
 from pydantic import AwareDatetime, BaseModel, Field, ConfigDict, field_validator, model_validator
@@ -162,6 +188,8 @@ class FieldCreate(BaseModel):
     irrigation_flow_rate_lph: float = Field(25000.0, gt=0, description="Pump flow rate in Liters/Hour")
     application_efficiency: float = Field(0.90, gt=0.1, le=1.0, description="Irrigation application efficiency")
     is_active: bool = True
+    # Story 5.3: owning farm (farms.id). Farmers must set it to one of their farms.
+    farm_id: Optional[int] = Field(None, description="Farm this field belongs to")
 
 
 class FieldOut(FieldCreate):
@@ -450,7 +478,7 @@ class PortfolioFieldOut(BaseModel):
     crop_type: str
     farm_id: int
     farm_name: str
-    farmer_user_id: int
+    farmer_user_id: uuid.UUID
     farmer_name: str
     urgency_score: float = Field(..., ge=0, le=100)
     urgency_level: Literal["CRITICAL", "HIGH", "MODERATE", "LOW"]
@@ -464,7 +492,7 @@ class PortfolioFieldOut(BaseModel):
 
 
 class PortfolioResponse(BaseModel):
-    agronomist_user_id: int
+    agronomist_user_id: uuid.UUID
     generated_at: datetime
     total_fields: int
     fields: List[PortfolioFieldOut]
@@ -577,7 +605,7 @@ class InspectionNoteCreate(BaseModel):
 class InspectionNoteOut(BaseModel):
     id: int
     field_id: str
-    agronomist_user_id: int
+    agronomist_user_id: uuid.UUID
     agronomist_name: str
     inspected_at: datetime
     observations: str
@@ -588,3 +616,122 @@ class InspectionNoteOut(BaseModel):
     recommended_actions: Optional[str] = None
     growth_stage_observed: Optional[str] = None
     created_at: Optional[datetime] = None
+
+
+# ---------------------------------------------------------------------------
+# Story 5 (Sub-Issue 5.2): JWT authentication
+# ---------------------------------------------------------------------------
+
+class TokenPairOut(BaseModel):
+    access_token: str
+    refresh_token: str
+    token_type: Literal["bearer"] = "bearer"
+    expires_in: int = Field(..., description="Seconds until the access token expires")
+
+
+class RefreshRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    refresh_token: str = Field(..., min_length=1, max_length=4096)
+
+
+# ---------------------------------------------------------------------------
+# Story 5 (Sub-Issue 5.3): admin user management
+# ---------------------------------------------------------------------------
+
+RoleNameLiteral = Literal["farmer", "agronomist", "buyer", "admin"]
+
+
+class UserAdminOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    email: str
+    full_name: str
+    organization_name: Optional[str] = None
+    is_active: bool
+    roles: List[str]
+    last_login_at: Optional[datetime] = None
+
+
+class UserRolesUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    roles: List[RoleNameLiteral] = Field(..., min_length=1, max_length=4)
+
+    @field_validator("roles")
+    @classmethod
+    def _unique(cls, v):
+        if len(set(v)) != len(v):
+            raise ValueError("roles must not repeat")
+        return v
+
+
+
+# --- Story 5, Sub-Issue 5.5: user creation, password change, buyer market data ---
+
+def _policy_check(password: str, email: Optional[str], full_name: Optional[str]) -> None:
+    from .services.password_policy import check_password
+    problems = check_password(password, email=email, full_name=full_name)
+    if problems:
+        raise ValueError("password " + "; password ".join(problems))
+
+
+class UserCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: str = Field(..., min_length=3, max_length=254, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+    full_name: str = Field(..., min_length=1, max_length=200)
+    organization_name: Optional[str] = Field(None, max_length=200)
+    password: str = Field(..., max_length=256)
+    roles: List[RoleNameLiteral] = Field(..., min_length=1, max_length=4)
+
+    @field_validator("email")
+    @classmethod
+    def _normalise_email(cls, v):
+        return v.strip().lower()
+
+    @field_validator("roles")
+    @classmethod
+    def _unique(cls, v):
+        if len(set(v)) != len(v):
+            raise ValueError("roles must not repeat")
+        return v
+
+    @model_validator(mode="after")
+    def _strong_password(self):
+        _policy_check(self.password, self.email, self.full_name)
+        return self
+
+
+class PasswordChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    current_password: str = Field(..., min_length=1, max_length=256)
+    new_password: str = Field(..., max_length=256)
+
+    @model_validator(mode="after")
+    def _different(self):
+        if self.new_password == self.current_password:
+            raise ValueError("new_password must be different from current_password")
+        return self
+
+
+class MarketRegionRow(BaseModel):
+    region: str
+    crop_type: str
+    farm_count: int
+    field_count: int
+    total_area_ha: float
+    forecast_field_count: int
+    avg_predicted_yield_t_per_ha: Optional[float] = None
+    expected_tonnage_p50: Optional[float] = None
+    harvest_window_start: Optional[date] = None
+    harvest_window_end: Optional[date] = None
+
+
+class MarketSummaryOut(BaseModel):
+    generated_at: datetime
+    min_farmers_per_group: int
+    suppressed_groups: int
+    regions: List[MarketRegionRow]

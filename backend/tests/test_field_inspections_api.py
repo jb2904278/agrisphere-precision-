@@ -10,6 +10,10 @@ ADDED (Story 14, Sub-Issue 14.3 - Field Inspection Notes API):
   - GET: assigned agronomist, owner farmer and admin can read; other
     farmer and unassigned / revoked agronomist -> 403; newest first;
     limit/offset paging; notes from every author on the field are listed.
+
+FIXES (Story 5, Sub-Issue 5.1 - Users, Roles, Permissions & Audit Schema):
+  - Users get their role through user_roles (roles=[get_role(...)]) and
+    user ids are UUIDs, so ids in JSON are compared as strings.
 """
 from datetime import datetime, timedelta, timezone
 
@@ -40,7 +44,7 @@ VALID = {
 
 
 @pytest.fixture
-def world(db_session):
+def world(db_session, get_role):
     """
     Alice (farmer) owns A1, A-off (inactive). Bob (farmer) owns B1.
     Dana: agronomist assigned to Alice. Gus: agronomist also assigned to
@@ -48,7 +52,7 @@ def world(db_session):
     assignment was revoked. Ada: admin. ORPHAN: field with no farm.
     """
     def user(name, role):
-        return User(email=f"{name}@x.test", full_name=name.title(), role=role, api_token_hash=hash_token(f"{name}-token"))
+        return User(email=f"{name}@x.test", full_name=name.title(), roles=[get_role(role)], api_token_hash=hash_token(f"{name}-token"))
 
     people = {n: user(n, r) for n, r in [
         ("alice", "farmer"), ("bob", "farmer"), ("dana", "agronomist"), ("gus", "agronomist"),
@@ -86,7 +90,7 @@ def test_assigned_agronomist_creates_note(client, world, db_session):
     res = client.post(url(), json=VALID, headers=auth("dana-token"))
     assert res.status_code == 201
     body = res.json()
-    assert body["agronomist_user_id"] == world["dana"]
+    assert body["agronomist_user_id"] == str(world["dana"])
     assert body["agronomist_name"] == "Dana"
     assert body["pest_severity"] == 3 and body["pest_name"] == "corn rootworm"
     assert body["inspected_at"] is not None
@@ -96,7 +100,7 @@ def test_assigned_agronomist_creates_note(client, world, db_session):
 
 
 def test_author_cannot_be_spoofed_in_body(client, world):
-    res = client.post(url(), json={**VALID, "agronomist_user_id": world["gus"]}, headers=auth("dana-token"))
+    res = client.post(url(), json={**VALID, "agronomist_user_id": str(world["gus"])}, headers=auth("dana-token"))
     assert res.status_code == 422
 
 

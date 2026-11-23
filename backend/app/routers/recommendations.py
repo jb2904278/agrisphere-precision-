@@ -1,6 +1,13 @@
 """
 Recommendation Router — API endpoints for daily automated irrigation recommendations.
+
+ADDED (Story 5, Sub-Issue 5.3 - RBAC Guard Dependencies & Audit Logging Middleware):
+  Every endpoint needs a logged-in user (401 otherwise) and the right role
+  (403 otherwise, e.g. buyers). Reads: owner farmer, assigned agronomist or
+  admin. Writes: owner farmer or admin. Fleet-wide tools: admin only.
+  Guards: require_admin, require_field_read, require_field_write (app/auth.py).
 """
+from app.auth import require_admin, require_field_read, require_field_write
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
@@ -15,6 +22,7 @@ router = APIRouter(prefix="/api/v1", tags=["recommendations"])
 
 @router.get(
     "/fields/{field_id}/recommendations/latest",
+    dependencies=[Depends(require_field_read)],
     response_model=schemas.RecommendationOut,
     status_code=status.HTTP_200_OK,
     summary="Get latest irrigation recommendation for a field",
@@ -31,6 +39,7 @@ def get_latest_recommendation(field_id: str, db: Session = Depends(get_db)):
 
 @router.post(
     "/fields/{field_id}/recommendations/generate",
+    dependencies=[Depends(require_field_write)],
     response_model=schemas.RecommendationOut,
     status_code=status.HTTP_201_CREATED,
     summary="Generate on-demand irrigation recommendation with scientific explanation",
@@ -81,6 +90,7 @@ def generate_recommendation_for_field(
 
 @router.post(
     "/recommendations/batch-run",
+    dependencies=[Depends(require_admin)],
     response_model=schemas.BatchScoringResponse,
     status_code=status.HTTP_200_OK,
     summary="Execute daily automated batch scoring pipeline across all active fields",

@@ -8,6 +8,10 @@ ADDED (Story 14, Sub-Issue 14.2 - Agronomist Portfolio):
   - Score: dry soil, missing/quarantined telemetry, stale telemetry and
     severe inspection notes raise the score; old notes are ignored.
   Field defaults (FC 32%, WP 14%, root 0.6 m) give TAW = 108 mm.
+
+FIXES (Story 5, Sub-Issue 5.1 - Users, Roles, Permissions & Audit Schema):
+  - Users get their role through user_roles (roles=[get_role(...)]) and
+    user ids are UUIDs, so ids in JSON are compared as strings.
 """
 from datetime import datetime, timedelta, timezone
 
@@ -45,18 +49,18 @@ def reading(field_id, moisture, at=None, quarantined=False):
 
 
 @pytest.fixture
-def portfolio(db_session):
+def portfolio(db_session, get_role):
     """
     Dana (agronomist) is assigned to Alice. Bob is another farmer Dana is
     not assigned to; Carol's assignment to Dana was revoked.
     Alice's fields: A-dry (16% moisture), A-nodata (no telemetry),
     A-pest (wet, severity-5 note), A-off (inactive).
     """
-    dana = User(email="dana@agro.test", full_name="Dana", role="agronomist", api_token_hash=hash_token("dana-token"))
-    eve = User(email="eve@agro.test", full_name="Eve", role="agronomist", api_token_hash=hash_token("eve-token"))
-    alice = User(email="alice@farm.test", full_name="Alice", role="farmer", api_token_hash=hash_token("alice-token"))
-    bob = User(email="bob@farm.test", full_name="Bob", role="farmer")
-    carol = User(email="carol@farm.test", full_name="Carol", role="farmer")
+    dana = User(email="dana@agro.test", full_name="Dana", roles=[get_role("agronomist")], api_token_hash=hash_token("dana-token"))
+    eve = User(email="eve@agro.test", full_name="Eve", roles=[get_role("agronomist")], api_token_hash=hash_token("eve-token"))
+    alice = User(email="alice@farm.test", full_name="Alice", roles=[get_role("farmer")], api_token_hash=hash_token("alice-token"))
+    bob = User(email="bob@farm.test", full_name="Bob", roles=[get_role("farmer")])
+    carol = User(email="carol@farm.test", full_name="Carol", roles=[get_role("farmer")])
     db_session.add_all([dana, eve, alice, bob, carol])
     db_session.flush()
 
@@ -116,7 +120,7 @@ def test_only_active_assigned_fields_returned(client, portfolio):
     ids = {f["field_id"] for f in body["fields"]}
     assert ids == {"A-dry", "A-nodata", "A-pest"}
     assert body["total_fields"] == 3
-    assert body["agronomist_user_id"] == portfolio["dana"].id
+    assert body["agronomist_user_id"] == str(portfolio["dana"].id)
 
 
 def test_fields_ranked_by_urgency_desc(client, portfolio):
