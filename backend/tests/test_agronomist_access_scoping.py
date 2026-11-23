@@ -13,6 +13,10 @@ ADDED (Story 14, Sub-Issue 14.4 - Backend Tests for Agronomist Portfolio & Inspe
      firms cannot read, write or rank each other's clients' fields, and a
      403 never leaks note content. A client shared by both consultants is
      visible to both, including each other's notes on that field.
+
+FIXES (Story 5, Sub-Issue 5.1 - Users, Roles, Permissions & Audit Schema):
+  - Users get their role through user_roles (roles=[get_role(...)]) and
+    user ids are UUIDs, so ids in JSON are compared as strings.
 """
 from datetime import datetime, timedelta, timezone
 
@@ -71,7 +75,7 @@ NOTE = {
 
 
 @pytest.fixture
-def world(db_session):
+def world(db_session, get_role):
     """
     Two consulting firms:
       dana  (GreenField) -> clients alice, carol
@@ -81,7 +85,7 @@ def world(db_session):
     """
     def user(name, role, org=None):
         return User(
-            email=f"{name}@x.test", full_name=name.title(), role=role,
+            email=f"{name}@x.test", full_name=name.title(), roles=[get_role(role)],
             organization_name=org, api_token_hash=hash_token(f"{name}-token"),
         )
 
@@ -138,7 +142,7 @@ class TestAssignedClientScoping:
     def test_portfolio_entries_name_the_right_client(self, client, world):
         fields = client.get(PORTFOLIO, headers=auth("omar")).json()["fields"]
         owners = {f["field_id"]: f["farmer_user_id"] for f in fields}
-        assert owners == {"BOB-1": world["bob"], "CAROL-1": world["carol"]}
+        assert owners == {"BOB-1": str(world["bob"]), "CAROL-1": str(world["carol"])}
 
     def test_revoking_assignment_removes_client_immediately(self, client, world, db_session):
         revoke(db_session, world["dana"], world["alice"])

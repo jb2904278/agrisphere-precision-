@@ -1,8 +1,15 @@
 """
 Yield Forecast Router — FastAPI endpoints for ML Crop Yield Prediction & What-If Analysis.
 Story 7 (GitHub Issue #31).
+
+ADDED (Story 5, Sub-Issue 5.3 - RBAC Guard Dependencies & Audit Logging Middleware):
+  Every endpoint needs a logged-in user (401 otherwise) and the right role
+  (403 otherwise, e.g. buyers). Reads: owner farmer, assigned agronomist or
+  admin. Writes: owner farmer or admin. Fleet-wide tools: admin only.
+  Guards: require_field_read, require_field_write (app/auth.py).
 """
 
+from app.auth import require_field_read, require_field_write
 from datetime import date, datetime, timedelta, timezone
 from typing import List, Optional
 
@@ -123,6 +130,7 @@ def _build_features_for_field(
 
 @router.post(
     "/fields/{field_id}/yield/predict",
+    dependencies=[Depends(require_field_write)],
     response_model=schemas.CropYieldForecastOut,
     status_code=status.HTTP_200_OK,
     summary="Predict crop yield and harvest maturity window for a field",
@@ -212,6 +220,7 @@ def predict_field_crop_yield(
 
 @router.get(
     "/fields/{field_id}/yield/latest",
+    dependencies=[Depends(require_field_read)],
     response_model=schemas.CropYieldForecastOut,
     status_code=status.HTTP_200_OK,
     summary="Get the most recent crop yield prediction for a field",
@@ -267,6 +276,7 @@ def get_latest_field_yield_forecast(
 
 @router.post(
     "/fields/{field_id}/yield/what-if",
+    dependencies=[Depends(require_field_read)],
     response_model=schemas.WhatIfSensitivityResponse,
     status_code=status.HTTP_200_OK,
     summary="Simulate 'What-If' sensitivity analysis for weather and drought shifts",

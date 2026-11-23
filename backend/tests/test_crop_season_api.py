@@ -16,12 +16,22 @@ FIXES (Story 12):
   - [History of completed seasons] History returns only completed seasons by
     default, newest harvest first; tests for ordering, exclusions, and the
     optional `?status=` filter.
+
+FIXES (Story 5, Sub-Issue 5.3 - RBAC Guard Dependencies & Audit Logging Middleware):
+  - These endpoints now require a logged-in user, so this module's `client`
+    is the admin-authenticated admin_client from conftest.
 """
 from datetime import date
 
 import pytest
 
 from app.models import Field
+
+
+@pytest.fixture
+def client(admin_client):
+    """Story 5.3: endpoints need a logged-in user; act as an admin."""
+    return admin_client
 
 BASE = "/api/v1/fields/field-A/crops"
 

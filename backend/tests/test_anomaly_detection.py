@@ -9,6 +9,10 @@ Tests all Acceptance Criteria & Testing Criteria:
   4. Fallback test: Quarantined sensor automatically triggers weather-based soil moisture fallback.
   5. Data test: Anomaly events are logged with sensor ID, anomaly type, and severity.
   6. Benchmark test: Statistical anomaly detection achieves > 95% precision on synthetic corrupted test streams.
+
+FIXES (Story 5, Sub-Issue 5.3 - RBAC Guard Dependencies & Audit Logging Middleware):
+  - These endpoints now require a logged-in user, so this module's `client`
+    is the admin-authenticated admin_client from conftest.
 """
 
 from datetime import datetime, timezone, timedelta
@@ -27,6 +31,12 @@ from app.services.anomaly_detector import (
 )
 from app.services.synthetic_telemetry_generator import run_anomaly_benchmark_suite
 from app.services.recommendation_engine import compute_irrigation_recommendation
+
+
+@pytest.fixture
+def client(admin_client):
+    """Story 5.3: endpoints need a logged-in user; act as an admin."""
+    return admin_client
 
 
 # ── Testing Criterion 1: Flatline Detector ─────────────────────────────────

@@ -32,7 +32,14 @@ FIXES (Story 12):
   - [History of completed seasons] GET .../crops/history now returns only
     past COMPLETED seasons by default, newest harvest first. Optional
     `?status=` (planned, active, completed, cancelled, all) lists others.
+
+ADDED (Story 5, Sub-Issue 5.3 - RBAC Guard Dependencies & Audit Logging Middleware):
+  Every endpoint needs a logged-in user (401 otherwise) and the right role
+  (403 otherwise, e.g. buyers). Reads: owner farmer, assigned agronomist or
+  admin. Writes: owner farmer or admin. Fleet-wide tools: admin only.
+  Guards: require_field_read, require_field_write (app/auth.py).
 """
+from app.auth import require_field_read, require_field_write
 from datetime import date
 from typing import List, Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -66,6 +73,7 @@ def _require_season(field_id: str, season_id: int, db: Session):
 
 @router.post(
     "",
+    dependencies=[Depends(require_field_write)],
     response_model=schemas.CropSeasonOut,
     status_code=status.HTTP_201_CREATED,
     summary="Create a crop season (planting cycle) for a field",
@@ -84,6 +92,7 @@ def create_crop_season(field_id: str, season_in: schemas.CropSeasonCreate, db: S
 
 @router.get(
     "/current",
+    dependencies=[Depends(require_field_read)],
     response_model=schemas.CropSeasonCurrentOut,
     status_code=status.HTTP_200_OK,
     summary="Get the field's active crop season and its current growth stage",
@@ -109,6 +118,7 @@ def get_current_crop_season(
 
 @router.get(
     "/history",
+    dependencies=[Depends(require_field_read)],
     response_model=List[schemas.CropSeasonOut],
     status_code=status.HTTP_200_OK,
     summary="List a field's past completed crop seasons, newest harvest first",
@@ -126,6 +136,7 @@ def get_crop_season_history(
 
 @router.patch(
     "/{season_id}",
+    dependencies=[Depends(require_field_write)],
     response_model=schemas.CropSeasonOut,
     status_code=status.HTTP_200_OK,
     summary="Change a crop season's status (activate or cancel)",
@@ -161,6 +172,7 @@ def update_crop_season_status(
 
 @router.post(
     "/{season_id}/harvest",
+    dependencies=[Depends(require_field_write)],
     response_model=schemas.CropSeasonOut,
     status_code=status.HTTP_200_OK,
     summary="Mark an active crop season as harvested, recording date and final yield",

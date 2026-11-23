@@ -9,6 +9,10 @@ Tests all Acceptance Criteria & Testing Criteria:
   4. Inference test: Model inference executes in under 50ms per field.
   5. Sensitivity test: Simulating drought stress results in monotonic reduction in predicted yield.
   6. API integration tests: POST /fields/{field_id}/yield/predict, GET .../latest, and POST .../what-if.
+
+FIXES (Story 5, Sub-Issue 5.3 - RBAC Guard Dependencies & Audit Logging Middleware):
+  - These endpoints now require a logged-in user, so this module's `client`
+    is the admin-authenticated admin_client from conftest.
 """
 
 from datetime import date, datetime, timedelta, timezone
@@ -30,6 +34,12 @@ from app.services.yield_predictor import (
     generate_synthetic_agronomic_dataset,
     get_yield_prediction_engine,
 )
+
+
+@pytest.fixture
+def client(admin_client):
+    """Story 5.3: endpoints need a logged-in user; act as an admin."""
+    return admin_client
 
 
 # ── Testing Criterion 1: Model Performance Test ─────────────────────────────

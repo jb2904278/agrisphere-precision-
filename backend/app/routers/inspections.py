@@ -13,6 +13,9 @@ ADDED (Story 14, Sub-Issue 14.3 - Field Inspection Notes API):
     - 403: any other user, including an agronomist whose assignment was
       revoked and the owners of other farms. A field with no farm yet has no
       owner, so only admins can read it and no one can write to it.
+
+ADDED (Story 5, Sub-Issue 5.1 - Users, Roles, Permissions & Audit Schema):
+  - Role checks use User.has_role() (roles now live in user_roles).
 """
 from typing import List
 
@@ -39,7 +42,7 @@ def _forbidden(detail: str) -> HTTPException:
 
 def _is_assigned_agronomist(db: Session, user: models.User, owner_id) -> bool:
     return (
-        user.role == "agronomist"
+        user.has_role("agronomist")
         and owner_id is not None
         and crud.is_actively_assigned(db, user.id, owner_id)
     )
@@ -76,7 +79,7 @@ def create_inspection(
     db: Session = Depends(get_db),
 ):
     field = _get_active_field(db, field_id)
-    if user.role != "agronomist":
+    if not user.has_role("agronomist"):
         raise _forbidden("Only agronomists can record inspection notes")
     if not _is_assigned_agronomist(db, user, crud.get_field_owner_id(db, field)):
         raise _forbidden("You are not assigned to this field's farmer")
@@ -101,8 +104,8 @@ def list_inspections(
     owner_id = crud.get_field_owner_id(db, field)
 
     allowed = (
-        user.role == "admin"
-        or (user.role == "farmer" and owner_id is not None and user.id == owner_id)
+        user.has_role("admin")
+        or (user.has_role("farmer") and owner_id is not None and user.id == owner_id)
         or _is_assigned_agronomist(db, user, owner_id)
     )
     if not allowed:

@@ -1,8 +1,15 @@
 """
 Story 11 Router — API endpoints for Sensor Telemetry Anomaly Detection,
 Health Status, Troubleshooting Diagnostics, and Hardware Quarantine.
+
+ADDED (Story 5, Sub-Issue 5.3 - RBAC Guard Dependencies & Audit Logging Middleware):
+  Every endpoint needs a logged-in user (401 otherwise) and the right role
+  (403 otherwise, e.g. buyers). Reads: owner farmer, assigned agronomist or
+  admin. Writes: owner farmer or admin. Fleet-wide tools: admin only.
+  Guards: require_admin, require_device_read, require_device_write, require_field_read (app/auth.py).
 """
 
+from app.auth import require_admin, require_device_read, require_device_write, require_field_read
 from datetime import datetime, timezone
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -18,6 +25,7 @@ router = APIRouter(prefix="/api/v1", tags=["sensor-anomalies"])
 
 @router.get(
     "/devices/{device_id}/health",
+    dependencies=[Depends(require_device_read)],
     response_model=schemas.SensorHealthStatusOut,
     summary="Get sensor health index, battery lifetime estimate, and quarantine status",
 )
@@ -108,6 +116,7 @@ def get_device_health(device_id: str, db: Session = Depends(get_db)):
 
 @router.get(
     "/devices/{device_id}/anomalies",
+    dependencies=[Depends(require_device_read)],
     response_model=List[schemas.SensorAnomalyEventOut],
     summary="Get recorded anomaly events and troubleshooting recommendations for a sensor",
 )
@@ -127,6 +136,7 @@ def get_device_anomalies(
 
 @router.get(
     "/fields/{field_id}/sensor-health",
+    dependencies=[Depends(require_field_read)],
     response_model=List[schemas.SensorDeviceHealthOut],
     summary="List health indices and quarantine statuses for all sensors in a field",
 )
@@ -137,6 +147,7 @@ def get_field_sensor_health(field_id: str, db: Session = Depends(get_db)):
 
 @router.post(
     "/devices/{device_id}/quarantine",
+    dependencies=[Depends(require_device_write)],
     response_model=schemas.QuarantineActionResponse,
     summary="Quarantine a sensor device due to hardware failure",
 )
@@ -162,6 +173,7 @@ def quarantine_sensor(
 
 @router.post(
     "/devices/{device_id}/unquarantine",
+    dependencies=[Depends(require_device_write)],
     response_model=schemas.QuarantineActionResponse,
     summary="Unquarantine a sensor device after repair or replacement",
 )
@@ -183,6 +195,7 @@ def unquarantine_sensor(device_id: str, db: Session = Depends(get_db)):
 
 @router.post(
     "/telemetry/analyze",
+    dependencies=[Depends(require_admin)],
     response_model=schemas.TelemetryAnalyzeResponse,
     summary="Analyze telemetry packet for anomalies and log detected events",
 )
@@ -252,6 +265,7 @@ def analyze_telemetry_stream(
 
 @router.get(
     "/anomalies/benchmark",
+    dependencies=[Depends(require_admin)],
     summary="Execute synthetic corrupted telemetry benchmark suite (Precision > 95% verification)",
 )
 def run_benchmark():
