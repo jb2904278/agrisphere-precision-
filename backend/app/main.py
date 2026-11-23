@@ -9,7 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from .database import Base, engine
 from .routers import (
-    telemetry, recommendations, fields, crop_seasons, anomalies, yield_forecasts, agronomist, inspections,
+    telemetry, recommendations, fields, crop_seasons, anomalies, yield_forecasts, agronomist, inspections, audit,
 )
 
 # In production, table creation is handled by Alembic migrations
@@ -35,6 +35,7 @@ app.include_router(anomalies.router)
 app.include_router(yield_forecasts.router)
 app.include_router(agronomist.router)
 app.include_router(inspections.router)
+app.include_router(audit.router)
 
 
 
