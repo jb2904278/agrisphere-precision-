@@ -17,7 +17,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from .database import Base, engine
 from .middleware.audit import AuditMiddleware
 from .routers import (
-    telemetry, recommendations, fields, crop_seasons, anomalies, yield_forecasts, agronomist, inspections, auth, admin,
+    telemetry, recommendations, fields, crop_seasons, anomalies, yield_forecasts, agronomist, inspections, audit, auth, admin,
     market,
 )
 
@@ -44,6 +44,7 @@ app.include_router(anomalies.router)
 app.include_router(yield_forecasts.router)
 app.include_router(agronomist.router)
 app.include_router(inspections.router)
+app.include_router(audit.router)
 app.include_router(auth.router)
 app.include_router(admin.router)
 app.include_router(market.router)

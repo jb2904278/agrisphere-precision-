@@ -10,6 +10,7 @@ import { FieldCard } from '../components/FieldCard';
 import { HistoricalMoistureChart } from '../components/HistoricalMoistureChart';
 import { WaterBudgetSection } from '../components/WaterBudgetSection';
 import { CropYieldPredictionSection } from '../components/CropYieldPredictionSection';
+import { SeasonalSustainabilityAuditSection } from '../components/SeasonalSustainabilityAuditSection';
 import { DashboardSkeleton } from '../components/SkeletonLoaders';
 import { Search, Filter, AlertCircle } from 'lucide-react';
 
@@ -137,6 +138,9 @@ export const FarmerDashboard: React.FC = () => {
 
             {/* ML Crop Yield Prediction & What-If Climate Sensitivity (Story 7 / Issue #31) */}
             <CropYieldPredictionSection />
+
+            {/* Seasonal Water Efficiency & Sustainability Audit Report (Story 20 / Issue #87) */}
+            <SeasonalSustainabilityAuditSection fieldId={fields[0]?.field.field_id || 'field-01'} />
 
             {/* Controls & Filter Bar */}
             <div className="controls-bar" data-testid="dashboard-controls-bar">
