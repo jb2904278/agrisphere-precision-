@@ -254,7 +254,7 @@ def test_seasonal_audit_export_latency_sub_3_seconds():
 # Test 7: REST API Endpoints Integration Test
 # ---------------------------------------------------------------------------
 
-def test_audit_api_endpoints_return_200():
+def test_audit_api_endpoints_return_200(admin_client):
     """
     Verifies FastAPI router integration:
     - GET /api/v1/fields/field-01/audit/seasonal returns JSON with required fields
@@ -262,7 +262,7 @@ def test_audit_api_endpoints_return_200():
     - GET /api/v1/fields/field-01/audit/seasonal/csv returns text/csv
     """
     # 1. JSON Report Endpoint
-    resp_json = client.get("/api/v1/fields/field-01/audit/seasonal")
+    resp_json = admin_client.get("/api/v1/fields/field-01/audit/seasonal")
     assert resp_json.status_code == 200
     data = resp_json.json()
     assert data["field_id"] == "field-01"
@@ -275,7 +275,7 @@ def test_audit_api_endpoints_return_200():
     assert "csv_download_url" in data
 
     # 2. PDF Download Endpoint
-    resp_pdf = client.get("/api/v1/fields/field-01/audit/seasonal/pdf")
+    resp_pdf = admin_client.get("/api/v1/fields/field-01/audit/seasonal/pdf")
     assert resp_pdf.status_code == 200
     assert resp_pdf.headers["content-type"] == "application/pdf"
     assert "attachment; filename=" in resp_pdf.headers["content-disposition"]
@@ -283,7 +283,7 @@ def test_audit_api_endpoints_return_200():
     assert resp_pdf.content.startswith(b"%PDF-")
 
     # 3. CSV Download Endpoint
-    resp_csv = client.get("/api/v1/fields/field-01/audit/seasonal/csv")
+    resp_csv = admin_client.get("/api/v1/fields/field-01/audit/seasonal/csv")
     assert resp_csv.status_code == 200
     assert "text/csv" in resp_csv.headers["content-type"]
     assert "attachment; filename=" in resp_csv.headers["content-disposition"]

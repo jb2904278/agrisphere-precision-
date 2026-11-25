@@ -127,7 +127,7 @@ def change_password(
     problems = check_password(body.new_password, email=user.email, full_name=user.full_name)
     if problems:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=[{"loc": ["body", "new_password"], "msg": f"password {p}", "type": "password_policy"}
                     for p in problems],
         )

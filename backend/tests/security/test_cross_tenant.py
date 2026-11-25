@@ -118,6 +118,9 @@ FIELD_SCOPED = [
     ("POST", "/api/v1/fields/{field_id}/yield/what-if", {}),
     ("GET", "/api/v1/fields/{field_id}/inspections", None),
     ("POST", "/api/v1/fields/{field_id}/inspections", {"observations": "aphids"}),
+    ("GET", "/api/v1/fields/{field_id}/audit/seasonal", None),
+    ("GET", "/api/v1/fields/{field_id}/audit/seasonal/pdf", None),
+    ("GET", "/api/v1/fields/{field_id}/audit/seasonal/csv", None),
 ]
 WRITES = {("DELETE", "/api/v1/fields/{field_id}"), ("POST", "/api/v1/fields/{field_id}/crops"),
           ("PATCH", "/api/v1/fields/{field_id}/crops/1"), ("POST", "/api/v1/fields/{field_id}/crops/1/harvest"),

@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app import models
+from app.auth import require_field_read
 from app.services.audit_engine import (
     build_seasonal_audit_report,
     generate_audit_pdf,
@@ -90,6 +91,7 @@ def get_seasonal_audit_report(
     field_id: str,
     yield_override_t_ha: Optional[float] = Query(None, description="Optional harvest yield override in t/ha"),
     db: Session = Depends(get_db),
+    _user: models.User = Depends(require_field_read),
 ):
     """
     Sub-Issue 20.3 — Compiles comprehensive end-of-season Water Use Efficiency (WUE),
@@ -175,6 +177,7 @@ def download_seasonal_audit_pdf(
     field_id: str,
     yield_override_t_ha: Optional[float] = Query(None, description="Optional harvest yield override in t/ha"),
     db: Session = Depends(get_db),
+    _user: models.User = Depends(require_field_read),
 ):
     """
     Sub-Issue 20.3 — Generates and streams official ReportLab PDF audit document.
@@ -205,6 +208,7 @@ def download_seasonal_audit_csv(
     field_id: str,
     yield_override_t_ha: Optional[float] = Query(None, description="Optional harvest yield override in t/ha"),
     db: Session = Depends(get_db),
+    _user: models.User = Depends(require_field_read),
 ):
     """
     Sub-Issue 20.3 — Generates and streams daily CSV dataset for raw data verification.
