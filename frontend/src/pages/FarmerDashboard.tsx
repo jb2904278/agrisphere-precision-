@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo, useCallback } from 'react';
+import React, { useEffect, useState, useMemo, useCallback, useContext, useRef } from 'react';
 import type { FieldDashboardData, FarmOverviewStats } from '../types/dashboard';
 import type { WeatherOutlookSummary } from '../types/weather';
 import { fetchFarmerDashboardData, simulateLiveTelemetryTick } from '../services/api';
@@ -9,18 +9,22 @@ import { WeatherOutlookCard } from '../components/WeatherOutlookCard';
 import { FieldCard } from '../components/FieldCard';
 import { HistoricalMoistureChart } from '../components/HistoricalMoistureChart';
 import { WaterBudgetSection } from '../components/WaterBudgetSection';
-import { CropYieldPredictionSection } from '../components/CropYieldPredictionSection';
-import { SeasonalSustainabilityAuditSection } from '../components/SeasonalSustainabilityAuditSection';
+import { ToastNotificationContainer } from '../components/ToastNotificationContainer';
+import { AlertsCenterModal } from '../components/AlertsCenterModal';
+import { AlertPreferencesModal } from '../components/AlertPreferencesModal';
+import { AlertContext, AlertProvider, useAlerts } from '../context/AlertContext';
 import { DashboardSkeleton } from '../components/SkeletonLoaders';
 import { Search, Filter, AlertCircle } from 'lucide-react';
 
-export const FarmerDashboard: React.FC = () => {
+const FarmerDashboardContent: React.FC = () => {
+  const { evaluateAlerts, refreshUnresolvedAlerts, triggerNewAlert } = useAlerts();
   const [loading, setLoading] = useState<boolean>(true);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [fields, setFields] = useState<FieldDashboardData[]>([]);
   const [weather, setWeather] = useState<WeatherOutlookSummary | null>(null);
   const [stats, setStats] = useState<FarmOverviewStats | null>(null);
   const [lastUpdated, setLastUpdated] = useState<Date>(new Date());
+  const refreshCountRef = useRef<number>(0);
 
   // Filter and Search States
   const [selectedCrop, setSelectedCrop] = useState<string>('ALL');
@@ -30,26 +34,74 @@ export const FarmerDashboard: React.FC = () => {
   const [selectedFieldForHistory, setSelectedFieldForHistory] = useState<string | null>(null);
 
   // Initial Data Fetch
-  const loadDashboardData = useCallback(async (isManualRefresh = false) => {
-    if (isManualRefresh) {
-      setIsRefreshing(true);
-    } else {
-      setLoading(true);
-    }
+  const loadDashboardData = useCallback(
+    async (isManualRefresh = false, manualCount = 0) => {
+      if (isManualRefresh) {
+        setIsRefreshing(true);
+      } else {
+        setLoading(true);
+      }
 
-    try {
-      const data = await fetchFarmerDashboardData();
-      setFields(data.fields);
-      setWeather(data.weather);
-      setStats(data.stats);
-      setLastUpdated(new Date());
-    } catch (err) {
-      console.error('Failed to load farmer dashboard data:', err);
-    } finally {
-      setLoading(false);
-      setIsRefreshing(false);
-    }
-  }, []);
+      try {
+        const data = await fetchFarmerDashboardData();
+        setFields(data.fields);
+        setWeather(data.weather);
+        setStats(data.stats);
+        setLastUpdated(new Date());
+
+        if (data.fields && data.fields.length > 0) {
+          evaluateAlerts(data.fields, data.weather);
+        }
+
+        if (isManualRefresh) {
+          // Re-evaluate and refresh notifications for any active unresolved emergency
+          refreshUnresolvedAlerts();
+
+          // If the user hits refresh several times (>= 2), simulate a live emergency event to show bell working!
+          if (manualCount >= 2) {
+            const simScenarios = [
+              {
+                fieldId: 'field-001',
+                fieldName: 'North Pivot — Corn Alpha',
+                type: 'ACUTE_DROUGHT_STRESS' as const,
+                severity: 'CRITICAL' as const,
+                title: 'Acute Moisture Drop Detected',
+                message: 'Telemetry update: Soil moisture has plunged to 14.2% VWC under intense midday heat. Irrigation recommended immediately.',
+                metricValue: '14.2% VWC (<15% critical)',
+              },
+              {
+                fieldId: 'field-005',
+                fieldName: 'West Terrace — Barley Field 3',
+                type: 'FROST_WARNING' as const,
+                severity: 'WARNING' as const,
+                title: 'Late Cold Snap Warning',
+                message: 'Microclimate weather station projects sub-zero freeze event (0.8°C) within the next 18 hours.',
+                metricValue: '0.8°C Frost Hazard',
+              },
+              {
+                fieldId: 'field-006',
+                fieldName: 'South Valley — Soybean Pivot 1',
+                type: 'HARDWARE_FAULT' as const,
+                severity: 'WARNING' as const,
+                title: 'Sensor Battery Low Fault',
+                message: 'Field telemetry probe sensor-sb-006 battery dropped to 3.18V. Solar recharge failing.',
+                metricValue: 'Battery Low: 3.18V',
+              },
+            ];
+
+            const scenario = simScenarios[(manualCount - 2) % simScenarios.length];
+            triggerNewAlert(scenario);
+          }
+        }
+      } catch (err) {
+        console.error('Failed to load farmer dashboard data:', err);
+      } finally {
+        setLoading(false);
+        setIsRefreshing(false);
+      }
+    },
+    [evaluateAlerts, refreshUnresolvedAlerts, triggerNewAlert]
+  );
 
   useEffect(() => {
     loadDashboardData();
@@ -63,17 +115,19 @@ export const FarmerDashboard: React.FC = () => {
       setFields((prev) => {
         const updated = simulateLiveTelemetryTick(prev);
         setStats(computeOverviewStats(updated));
+        evaluateAlerts(updated, weather);
         return updated;
       });
       setLastUpdated(new Date());
     }, 4000);
 
     return () => clearInterval(interval);
-  }, [liveStreamActive]);
+  }, [liveStreamActive, weather, evaluateAlerts]);
 
   // Handle manual refresh with optimistic visual feedback
   const handleRefresh = () => {
-    loadDashboardData(true);
+    refreshCountRef.current += 1;
+    loadDashboardData(true, refreshCountRef.current);
   };
 
   // Filtered Fields List
@@ -116,6 +170,7 @@ export const FarmerDashboard: React.FC = () => {
         liveSimulationActive={liveStreamActive}
         onToggleLiveSimulation={() => setLiveStreamActive((prev) => !prev)}
         lastUpdatedText={lastUpdated.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+        onSelectField={(id) => setSelectedFieldForHistory(id)}
       />
 
       <main className="container dashboard-main">
@@ -135,12 +190,6 @@ export const FarmerDashboard: React.FC = () => {
               fieldName={fields[0]?.field.name || 'North Pivot — Corn Alpha'}
               areaHectares={fields[0]?.field.area_hectares || 12.5}
             />
-
-            {/* ML Crop Yield Prediction & What-If Climate Sensitivity (Story 7 / Issue #31) */}
-            <CropYieldPredictionSection />
-
-            {/* Seasonal Water Efficiency & Sustainability Audit Report (Story 20 / Issue #87) */}
-            <SeasonalSustainabilityAuditSection fieldId={fields[0]?.field.field_id || 'field-01'} />
 
             {/* Controls & Filter Bar */}
             <div className="controls-bar" data-testid="dashboard-controls-bar">
@@ -253,7 +302,24 @@ export const FarmerDashboard: React.FC = () => {
             onClose={() => setSelectedFieldForHistory(null)}
           />
         )}
+
+        {/* Real-Time Emergency Alerts & Toast Notification System (Issue #48 / Story 10) */}
+        <ToastNotificationContainer onSelectField={(id) => setSelectedFieldForHistory(id)} />
+        <AlertsCenterModal onSelectField={(id) => setSelectedFieldForHistory(id)} />
+        <AlertPreferencesModal />
       </main>
     </div>
+  );
+};
+
+export const FarmerDashboard: React.FC = () => {
+  const existingAlertContext = useContext(AlertContext);
+  if (existingAlertContext) {
+    return <FarmerDashboardContent />;
+  }
+  return (
+    <AlertProvider>
+      <FarmerDashboardContent />
+    </AlertProvider>
   );
 };

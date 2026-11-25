@@ -1,5 +1,6 @@
 import React from 'react';
-import { Sprout, RefreshCw, Radio, Bell } from 'lucide-react';
+import { Sprout, RefreshCw, Radio } from 'lucide-react';
+import { NotificationBell } from './NotificationBell';
 
 interface NavbarProps {
   onRefresh: () => void;
@@ -7,6 +8,7 @@ interface NavbarProps {
   liveSimulationActive: boolean;
   onToggleLiveSimulation: () => void;
   lastUpdatedText: string;
+  onSelectField?: (fieldId: string) => void;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -15,6 +17,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   liveSimulationActive,
   onToggleLiveSimulation,
   lastUpdatedText,
+  onSelectField,
 }) => {
   return (
     <header className="navbar" data-testid="dashboard-navbar">
@@ -73,15 +76,8 @@ export const Navbar: React.FC<NavbarProps> = ({
             {isRefreshing ? 'Refreshing...' : 'Refresh'}
           </button>
 
-          <button
-            type="button"
-            className="btn-secondary"
-            style={{ padding: '0.55rem' }}
-            title="Alerts"
-            data-testid="alerts-nav-btn"
-          >
-            <Bell size={16} />
-          </button>
+          {/* Real-Time Notification Bell & Badge (Issue #48 / Story 10) */}
+          <NotificationBell onSelectField={onSelectField} />
         </div>
       </div>
 
