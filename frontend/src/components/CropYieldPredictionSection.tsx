@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { TrendingUp, Calendar, Zap, CheckCircle2, CloudRain, Sun } from 'lucide-react';
+import { Calendar, Zap, CheckCircle2 } from 'lucide-react';
 
 interface Scenario {
   name: string;

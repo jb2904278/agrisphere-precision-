@@ -1,9 +1,10 @@
-import React from 'react';
+import React, { useContext } from 'react';
 import type { FieldDashboardData } from '../types/dashboard';
 import { SensorHealthBadge } from './SensorHealthBadge';
 import { MultiDepthGauge } from './MultiDepthGauge';
 import { SparklineChart } from './SparklineChart';
-import { Layers, MapPin, Droplets, BarChart3 } from 'lucide-react';
+import { AlertContext } from '../context/AlertContext';
+import { Layers, MapPin, AlertOctagon, AlertTriangle, CheckCircle2, Droplets, BarChart3 } from 'lucide-react';
 
 interface FieldCardProps {
   data: FieldDashboardData;
@@ -34,12 +35,20 @@ function getCropEmoji(cropType: string): string {
 export const FieldCard: React.FC<FieldCardProps> = ({ data, onSelectField }) => {
   const { field, telemetry, sensorHealth, hourly24hHistory, irrigationStatus } = data;
 
+  const alertContext = useContext(AlertContext);
+  const activeAlert = alertContext?.alerts.find(
+    (a) => a.fieldId === field.field_id && !a.isResolved && !a.isDismissed
+  );
+  const recentResolvedAlert = alertContext?.alerts.find(
+    (a) => a.fieldId === field.field_id && a.isResolved && !a.isDismissed
+  );
+
   const cropEmoji = getCropEmoji(field.crop_type);
   const formattedAcreage = `${Number(field.area_hectares).toFixed(2)} ha`;
 
   return (
     <div
-      className="field-card"
+      className={`field-card ${activeAlert?.severity === 'CRITICAL' ? 'has-critical-alert' : ''}`}
       data-testid="field-card"
       data-field-id={field.field_id}
       onClick={() => onSelectField?.(field.field_id)}
@@ -88,6 +97,55 @@ export const FieldCard: React.FC<FieldCardProps> = ({ data, onSelectField }) => 
           deviceId={telemetry.device_id}
         />
       </div>
+
+      {/* Active Emergency Alert Banner on Field Card */}
+      {activeAlert && (
+        <div
+          className={`field-emergency-banner ${
+            activeAlert.severity === 'CRITICAL'
+              ? 'banner-critical'
+              : activeAlert.severity === 'WARNING'
+              ? 'banner-warning'
+              : 'banner-info'
+          }`}
+          data-testid="field-alert-banner"
+          data-severity={activeAlert.severity}
+        >
+          <div className="emergency-banner-left">
+            {activeAlert.severity === 'CRITICAL' ? (
+              <AlertOctagon size={16} color="#ef4444" className="critical-pulse-icon" />
+            ) : (
+              <AlertTriangle size={16} color="#f59e0b" />
+            )}
+            <div className="emergency-banner-text">
+              <span className="emergency-banner-title">{activeAlert.title}</span>
+              <span className="emergency-banner-metric">{activeAlert.metricValue}</span>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            className="btn-resolve-emergency"
+            onClick={(e) => {
+              e.stopPropagation(); // Don't trigger card click
+              alertContext?.resolveAlert(activeAlert.id, `Resolved on field ${field.name}.`);
+            }}
+            data-testid="resolve-field-alert-btn"
+            title="Mark this emergency condition as resolved"
+          >
+            <CheckCircle2 size={13} />
+            <span>Resolve</span>
+          </button>
+        </div>
+      )}
+
+      {/* Recently Resolved Indicator (Displays when condition is fixed) */}
+      {!activeAlert && recentResolvedAlert && (
+        <div className="field-resolved-banner" data-testid="field-resolved-banner">
+          <CheckCircle2 size={13} color="#10b981" />
+          <span>Resolved: {recentResolvedAlert.resolutionNote || 'Condition cleared'}</span>
+        </div>
+      )}
 
       {/* Multi-Depth Soil Moisture Gauges (10cm, 30cm, 60cm) */}
       <MultiDepthGauge
