@@ -10,6 +10,21 @@ import {
 } from './mockData';
 import { generateMockHistoricalData } from './mockHistoricalData';
 
+function getAuthHeaders(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem('naa_auth');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed?.access_token) {
+        return { Authorization: `Bearer ${parsed.access_token}` };
+      }
+    }
+  } catch {
+    // ignore malformed localStorage
+  }
+  return {};
+}
+
 export async function fetchFarmerDashboardData(): Promise<{
   fields: FieldDashboardData[];
   weather: WeatherOutlookSummary;
@@ -17,7 +32,10 @@ export async function fetchFarmerDashboardData(): Promise<{
 }> {
   try {
     // Attempt to query FastAPI backend if active
-    const response = await fetch('/api/v1/fields', { credentials: 'omit' });
+    const response = await fetch('/api/v1/fields', {
+      credentials: 'omit',
+      headers: getAuthHeaders(),
+    });
     if (response.ok) {
       const backendFields = await response.json();
       if (Array.isArray(backendFields) && backendFields.length > 0) {
@@ -117,6 +135,7 @@ export async function fetchFieldHistoricalData(
   try {
     const res = await fetch(`/api/v1/fields/${fieldId}/historical-analysis?range=${encodeURIComponent(timeRange)}`, {
       credentials: 'omit',
+      headers: getAuthHeaders(),
     });
     if (res.ok) {
       const data = await res.json();

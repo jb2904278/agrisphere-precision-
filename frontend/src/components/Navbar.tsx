@@ -1,6 +1,7 @@
 import React from 'react';
-import { Sprout, RefreshCw, Radio } from 'lucide-react';
+import { Sprout, RefreshCw, Radio, LogOut } from 'lucide-react';
 import { NotificationBell } from './NotificationBell';
+import { useOptionalAuth } from '../context/AuthContext';
 
 interface NavbarProps {
   onRefresh: () => void;
@@ -19,6 +20,9 @@ export const Navbar: React.FC<NavbarProps> = ({
   lastUpdatedText,
   onSelectField,
 }) => {
+  const auth = useOptionalAuth();
+  const user = auth?.user ?? null;
+  const logout = auth?.logout ?? (() => {});
   return (
     <header className="navbar" data-testid="dashboard-navbar">
       <div className="container navbar-content">
@@ -78,6 +82,43 @@ export const Navbar: React.FC<NavbarProps> = ({
 
           {/* Real-Time Notification Bell & Badge (Issue #48 / Story 10) */}
           <NotificationBell onSelectField={onSelectField} />
+
+          {/* Logged-in user chip + logout */}
+          {user && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <span style={{
+                fontSize: '0.75rem',
+                backgroundColor: 'rgba(16,185,129,0.12)',
+                border: '1px solid rgba(16,185,129,0.25)',
+                color: '#10b981',
+                borderRadius: '20px',
+                padding: '3px 10px',
+                fontWeight: 600,
+                whiteSpace: 'nowrap' as const,
+              }}>
+                {user.role}
+              </span>
+              <button
+                type="button"
+                onClick={logout}
+                title="Sign out"
+                style={{
+                  background: 'none',
+                  border: '1px solid rgba(239,68,68,0.3)',
+                  borderRadius: '8px',
+                  color: '#ef4444',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                  padding: '5px 10px',
+                  fontSize: '0.78rem',
+                }}
+              >
+                <LogOut size={13} /> Sign out
+              </button>
+            </div>
+          )}
         </div>
       </div>
 

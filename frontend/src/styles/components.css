@@ -3124,14 +3124,14 @@
    ========================================================================== */
 .toast-notification-viewport {
   position: fixed;
-  top: 24px;
+  top: 84px;
   right: 24px;
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
-  z-index: 1200;
+  z-index: 9999;
   max-width: 420px;
-  width: 100%;
+  width: calc(100% - 48px);
   pointer-events: none;
 }
 
@@ -3142,9 +3142,11 @@
   gap: 0.85rem;
   padding: 1rem 1.15rem;
   background: #0d1322;
-  border: 1px solid var(--border-color);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: var(--radius-lg);
-  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.08);
+  box-shadow: 0 20px 44px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(255, 255, 255, 0.08);
   animation: slideToastIn 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
   transition: all var(--transition-fast);
   position: relative;
@@ -3165,8 +3167,8 @@
 /* URGENT CRITICAL TOAST: High-Visibility Banner Animations (Testing Criteria 5 & Acceptance Criteria) */
 .alert-toast-card.toast-critical {
   border: 2px solid #ef4444 !important;
-  background: linear-gradient(135deg, rgba(239, 68, 68, 0.2) 0%, #111827 100%) !important;
-  box-shadow: 0 12px 32px rgba(239, 68, 68, 0.45), 0 0 20px rgba(239, 68, 68, 0.3) !important;
+  background: linear-gradient(135deg, #2a1019 0%, #111827 100%) !important;
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.8), 0 0 24px rgba(239, 68, 68, 0.35) !important;
   animation: slideToastIn 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards, criticalPulse 2s infinite ease-in-out !important;
 }
 
@@ -3448,8 +3450,8 @@
 /* Resolution Toast Styling */
 .alert-toast-card.toast-resolved {
   border: 1.5px solid #10b981 !important;
-  background: linear-gradient(135deg, rgba(16, 185, 129, 0.18) 0%, #0d1322 100%) !important;
-  box-shadow: 0 12px 32px rgba(16, 185, 129, 0.35) !important;
+  background: linear-gradient(135deg, #0b241f 0%, #0d1322 100%) !important;
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.8), 0 0 20px rgba(16, 185, 129, 0.25) !important;
 }
 
 .toast-icon-resolved {
