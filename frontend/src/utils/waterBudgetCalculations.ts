@@ -170,7 +170,7 @@ export function getDefaultWaterBudgetSummary(): WaterBudgetSummary {
   const totalEnergyConsumedKwh = +(pumpConfig.powerRatingKw * totalRuntimeHours).toFixed(1);
   const costPerM3 = consumedToDateM3 > 0 ? +(cumulativeSeasonalCost / consumedToDateM3).toFixed(4) : 0.035;
 
-  const savings = calculatePrecisionSavings(consumedToDateM3, 12.5, 8, costPerM3);
+  const savings = calculatePrecisionSavings(consumedToDateM3, 38.0, 8, costPerM3);
 
   return {
     fieldId: 'field-001',
