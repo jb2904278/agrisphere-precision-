@@ -307,11 +307,13 @@ export const SeasonalSustainabilityAuditSection: React.FC<Props> = ({ fieldId = 
       >
         {/* Card 1: Water Saved */}
         <div
+          title="Total irrigation water saved vs. traditional static calendar watering across the entire growing season."
           style={{
             background: 'var(--card-sub-bg, #0f172a)',
             border: '1px solid var(--border-color, #334155)',
             borderRadius: '8px',
             padding: '1rem',
+            cursor: 'help',
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.4rem' }}>
@@ -330,11 +332,13 @@ export const SeasonalSustainabilityAuditSection: React.FC<Props> = ({ fieldId = 
 
         {/* Card 2: Crop WUE */}
         <div
+          title="Crop Water Use Efficiency (WUE) = Total Harvest Yield (kg) divided by Total Water Used (m³). Higher means more crop per drop."
           style={{
             background: 'var(--card-sub-bg, #0f172a)',
             border: '1px solid var(--border-color, #334155)',
             borderRadius: '8px',
             padding: '1rem',
+            cursor: 'help',
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.4rem' }}>
@@ -353,11 +357,13 @@ export const SeasonalSustainabilityAuditSection: React.FC<Props> = ({ fieldId = 
 
         {/* Card 3: Pumping Energy Saved */}
         <div
+          title="Electricity (kWh) avoided by skipping unnecessary pump hours through precision scheduling and rain suppression."
           style={{
             background: 'var(--card-sub-bg, #0f172a)',
             border: '1px solid var(--border-color, #334155)',
             borderRadius: '8px',
             padding: '1rem',
+            cursor: 'help',
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.4rem' }}>
@@ -376,11 +382,13 @@ export const SeasonalSustainabilityAuditSection: React.FC<Props> = ({ fieldId = 
 
         {/* Card 4: Carbon Footprint Offset */}
         <div
+          title="CO2e emissions avoided = Pumping Energy Saved (kWh) × Grid Carbon Intensity (0.42 kg CO2e/kWh)."
           style={{
             background: 'var(--card-sub-bg, #0f172a)',
             border: '1px solid var(--border-color, #334155)',
             borderRadius: '8px',
             padding: '1rem',
+            cursor: 'help',
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.4rem' }}>
@@ -400,6 +408,7 @@ export const SeasonalSustainabilityAuditSection: React.FC<Props> = ({ fieldId = 
 
       {/* Cryptographic Seal & Verification Banner */}
       <div
+        title="Deterministic SHA-256 fingerprint of the season's telemetry + licensed P.Ag agronomist verification so ESG/subsidy auditors can prove data integrity."
         style={{
           background: 'rgba(217, 119, 6, 0.08)',
           border: '1px solid rgba(217, 119, 6, 0.25)',
@@ -411,6 +420,7 @@ export const SeasonalSustainabilityAuditSection: React.FC<Props> = ({ fieldId = 
           flexWrap: 'wrap',
           gap: '0.75rem',
           marginBottom: '1rem',
+          cursor: 'help',
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>

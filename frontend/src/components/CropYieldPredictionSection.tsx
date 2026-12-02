@@ -85,6 +85,7 @@ export const CropYieldPredictionSection: React.FC = () => {
           }}
         >
           <div
+            title="P50 is the 50th percentile (most likely) harvest yield predicted by our ML model using GDD, soil moisture, and seasonal weather."
             style={{
               display: 'inline-block',
               background: 'rgba(16, 185, 129, 0.15)',
@@ -96,6 +97,7 @@ export const CropYieldPredictionSection: React.FC = () => {
               textTransform: 'uppercase',
               marginBottom: '0.6rem',
               letterSpacing: '0.4px',
+              cursor: 'help',
             }}
           >
             {activeScenario.name === 'Baseline' ? 'P50 EXPECTED MEDIAN YIELD' : `SIMULATED YIELD: ${activeScenario.name.toUpperCase()}`}
@@ -110,6 +112,7 @@ export const CropYieldPredictionSection: React.FC = () => {
 
           {/* Uncertainty Quantile Bounds */}
           <div
+            title="P10 = conservative floor (90% chance yield exceeds this), P50 = median expected yield, P90 = optimistic ceiling (10% upside)."
             style={{
               background: 'rgba(255, 255, 255, 0.04)',
               border: '1px solid var(--border-color, #334155)',
@@ -120,6 +123,7 @@ export const CropYieldPredictionSection: React.FC = () => {
               justifyContent: 'space-between',
               marginBottom: '1rem',
               color: 'var(--text-secondary, #cbd5e1)',
+              cursor: 'help',
             }}
           >
             <div>
@@ -134,7 +138,10 @@ export const CropYieldPredictionSection: React.FC = () => {
           </div>
 
           {/* Forecasted Harvest Window */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.75rem', fontSize: '0.82rem' }}>
+          <div
+            title="Estimated harvest window when accumulated Growing Degree Days (GDD) reach 1500 for crop maturity."
+            style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.75rem', fontSize: '0.82rem', cursor: 'help' }}
+          >
             <Calendar size={15} style={{ color: '#f43f5e' }} />
             <span style={{ color: 'var(--text-secondary, #94a3b8)' }}>
               Forecasted Harvest Window:{' '}
@@ -144,6 +151,7 @@ export const CropYieldPredictionSection: React.FC = () => {
 
           {/* Validation Metrics */}
           <div
+            title="Model runs in ~2.7ms and enforces P10 <= P50 <= P90 (monotonic guarantee) so confidence bounds never invert."
             style={{
               display: 'flex',
               alignItems: 'center',
@@ -152,6 +160,7 @@ export const CropYieldPredictionSection: React.FC = () => {
               color: 'var(--text-muted, #64748b)',
               borderTop: '1px solid var(--border-color, #334155)',
               paddingTop: '0.65rem',
+              cursor: 'help',
             }}
           >
             <span style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
@@ -175,6 +184,7 @@ export const CropYieldPredictionSection: React.FC = () => {
           }}
         >
           <div
+            title="Click any climate stress scenario below to simulate how heatwaves or rainfall deficits affect forecasted yield and total tonnage."
             style={{
               display: 'inline-block',
               background: 'rgba(245, 158, 11, 0.15)',
@@ -186,6 +196,7 @@ export const CropYieldPredictionSection: React.FC = () => {
               textTransform: 'uppercase',
               marginBottom: '0.85rem',
               letterSpacing: '0.4px',
+              cursor: 'help',
             }}
           >
             WHAT-IF CLIMATE SENSITIVITY ANALYSIS
