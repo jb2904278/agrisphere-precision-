@@ -21,7 +21,7 @@ from app.database import engine, SessionLocal
 from app.models import (
     Base, User, Role, UserRole, ROLE_DESCRIPTIONS,
     Farm, Field, SensorDevice, TelemetryReading, CropSeason,
-    AgronomistClientAssignment,
+    AgronomistClientAssignment, CropYieldForecast,
 )
 from app.services.security import hash_password
 
@@ -174,6 +174,84 @@ def _seed_demo_farm_data(db: Session) -> None:
                 planting_date=today - timedelta(days=spec["planting_days_ago"]),
                 expected_harvest_date=today + timedelta(days=spec["harvest_days_ahead"]),
                 status="active",
+            ))
+
+    # Seed 2 additional regional farmers with corn fields in Guelph, Ontario
+    # so the Buyer regional summary meets the k=3 farmer anonymity threshold for corn
+    # while wheat and tomato remain suppressed (k < 3).
+    farmer_role = db.query(Role).filter(func.lower(Role.name) == "farmer").first()
+    extra_farmers = [
+        ("farmer2@demo.com", "Demo Farmer 2", "Maple Creek Farm", "field-004", "West Meadow – Corn B", 42.0, 10.4),
+        ("farmer3@demo.com", "Demo Farmer 3", "Oakridge Grain Co.", "field-005", "Hilltop – Corn C", 30.0, 9.8),
+    ]
+    corn_forecast_specs = [("field-001", 38.0, 10.1)]
+
+    for email, full_name, farm_name, fid, fname, area_ha, y_tha in extra_farmers:
+        fuser = db.query(User).filter(func.lower(User.email) == email).first()
+        if fuser is None and farmer_role is not None:
+            fuser = User(
+                email=email,
+                full_name=full_name,
+                password_hash=hash_password("Demo1234!"),
+                is_active=True,
+            )
+            db.add(fuser)
+            db.flush()
+            db.add(UserRole(user_id=fuser.id, role_id=farmer_role.id, assigned_by=None))
+
+        if fuser is not None:
+            efarm = db.query(Farm).filter(Farm.owner_user_id == fuser.id).first()
+            if efarm is None:
+                efarm = Farm(name=farm_name, owner_user_id=fuser.id, location="Guelph, Ontario")
+                db.add(efarm)
+                db.flush()
+
+            efield = db.query(Field).filter(Field.field_id == fid).first()
+            if efield is None:
+                db.add(Field(
+                    field_id=fid,
+                    name=fname,
+                    area_hectares=area_ha,
+                    crop_type="corn",
+                    growth_stage="mid_season",
+                    soil_type="loam",
+                    field_capacity=32.0,
+                    wilting_point=14.0,
+                    root_depth_m=1.1,
+                    mad_depletion_fraction=0.50,
+                    irrigation_flow_rate_lph=55000.0,
+                    application_efficiency=0.90,
+                    is_active=True,
+                    farm_id=efarm.id,
+                ))
+            corn_forecast_specs.append((fid, area_ha, y_tha))
+
+    db.flush()
+
+    for fid, area_ha, y_tha in corn_forecast_specs:
+        has_fc = db.query(CropYieldForecast).filter(CropYieldForecast.field_id == fid).first()
+        if has_fc is None:
+            p10 = round(y_tha * 0.85, 2)
+            p50 = round(y_tha, 2)
+            p90 = round(y_tha * 1.12, 2)
+            db.add(CropYieldForecast(
+                field_id=fid,
+                forecast_date=now,
+                crop_type="corn",
+                predicted_yield_t_per_ha=p50,
+                yield_p10_t_per_ha=p10,
+                yield_p50_t_per_ha=p50,
+                yield_p90_t_per_ha=p90,
+                total_tonnage_p10=round(p10 * area_ha, 1),
+                total_tonnage_p50=round(p50 * area_ha, 1),
+                total_tonnage_p90=round(p90 * area_ha, 1),
+                harvest_window_start_date=today + timedelta(days=48),
+                harvest_window_end_date=today + timedelta(days=62),
+                estimated_maturity_date=today + timedelta(days=55),
+                accumulated_gdd=1120.0,
+                target_maturity_gdd=1450.0,
+                drought_stress_index=0.12,
+                inference_latency_ms=14.2,
             ))
 
     db.commit()
