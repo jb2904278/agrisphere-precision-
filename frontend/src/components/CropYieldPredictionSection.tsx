@@ -127,13 +127,13 @@ export const CropYieldPredictionSection: React.FC = () => {
             }}
           >
             <div>
-              <strong style={{ color: '#93c5fd' }}>Worst Case (P10):</strong> 7.03 t/ha
+              <strong style={{ color: '#93c5fd' }}>Worst Case (P10):</strong> {(activeScenario.yieldTHa * 0.92).toFixed(2)} t/ha
             </div>
             <div>
-              <strong style={{ color: '#10b981' }}>Expected (P50):</strong> 7.64 t/ha
+              <strong style={{ color: '#10b981' }}>Expected (P50):</strong> {activeScenario.yieldTHa.toFixed(2)} t/ha
             </div>
             <div>
-              <strong style={{ color: '#fbbf24' }}>Best Case (P90):</strong> 8.25 t/ha
+              <strong style={{ color: '#fbbf24' }}>Best Case (P90):</strong> {(activeScenario.yieldTHa * 1.08).toFixed(2)} t/ha
             </div>
           </div>
 
