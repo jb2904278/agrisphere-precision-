@@ -42,6 +42,11 @@ export const BuyerDashboard: React.FC = () => {
       ]);
       setFieldsStatus(fieldsRes.status);
 
+      if (marketRes.status === 401) {
+        logout();
+        return;
+      }
+
       if (!marketRes.ok) {
         throw new Error(`HTTP ${marketRes.status} loading regional market summary`);
       }
@@ -160,7 +165,9 @@ export const BuyerDashboard: React.FC = () => {
             <Lock size={15} />
             <span>
               Private Fields API (<code>/api/v1/fields</code>):{' '}
-              {fieldsStatus !== null ? `HTTP ${fieldsStatus} Forbidden` : 'Checking...'}
+              {fieldsStatus !== null
+                ? `HTTP ${fieldsStatus} ${fieldsStatus === 403 ? 'Forbidden' : fieldsStatus === 401 ? 'Unauthorized' : ''}`
+                : 'Checking...'}
             </span>
           </div>
         </section>
