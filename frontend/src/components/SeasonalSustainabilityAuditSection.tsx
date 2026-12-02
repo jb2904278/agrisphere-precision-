@@ -117,6 +117,21 @@ interface Props {
   fieldId?: string;
 }
 
+function getAuthHeaders(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem('naa_auth');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed?.access_token) {
+        return { Authorization: `Bearer ${parsed.access_token}` };
+      }
+    }
+  } catch {
+    // ignore malformed localStorage
+  }
+  return {};
+}
+
 export const SeasonalSustainabilityAuditSection: React.FC<Props> = ({ fieldId = 'field-01' }) => {
   const [audit, setAudit] = useState<AuditData>({
     ...DEFAULT_AUDIT_DATA,
@@ -128,7 +143,9 @@ export const SeasonalSustainabilityAuditSection: React.FC<Props> = ({ fieldId = 
     let isMounted = true;
     const fetchAudit = async () => {
       try {
-        const res = await fetch(`/api/v1/fields/${fieldId}/audit/seasonal`);
+        const res = await fetch(`/api/v1/fields/${fieldId}/audit/seasonal`, {
+          headers: getAuthHeaders(),
+        });
         if (res.ok) {
           const data = await res.json();
           if (isMounted) setAudit(data);
@@ -146,6 +163,24 @@ export const SeasonalSustainabilityAuditSection: React.FC<Props> = ({ fieldId = 
 
   const pdfUrl = `/api/v1/fields/${fieldId}/audit/seasonal/pdf`;
   const csvUrl = `/api/v1/fields/${fieldId}/audit/seasonal/csv`;
+
+  const handleAuthorizedDownload = async (url: string, filename: string) => {
+    try {
+      const res = await fetch(url, { headers: getAuthHeaders() });
+      if (!res.ok) return;
+      const blob = await res.blob();
+      const objectUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = objectUrl;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(objectUrl);
+    } catch {
+      // ignore download error
+    }
+  };
 
   return (
     <div
@@ -207,6 +242,10 @@ export const SeasonalSustainabilityAuditSection: React.FC<Props> = ({ fieldId = 
           <a
             href={pdfUrl}
             download={`audit_${fieldId}.pdf`}
+            onClick={(e) => {
+              e.preventDefault();
+              handleAuthorizedDownload(pdfUrl, `audit_${fieldId}.pdf`);
+            }}
             style={{
               display: 'flex',
               alignItems: 'center',
@@ -230,6 +269,10 @@ export const SeasonalSustainabilityAuditSection: React.FC<Props> = ({ fieldId = 
           <a
             href={csvUrl}
             download={`audit_data_${fieldId}.csv`}
+            onClick={(e) => {
+              e.preventDefault();
+              handleAuthorizedDownload(csvUrl, `audit_data_${fieldId}.csv`);
+            }}
             style={{
               display: 'flex',
               alignItems: 'center',

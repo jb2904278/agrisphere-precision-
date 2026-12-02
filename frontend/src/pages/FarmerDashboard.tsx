@@ -9,6 +9,8 @@ import { WeatherOutlookCard } from '../components/WeatherOutlookCard';
 import { FieldCard } from '../components/FieldCard';
 import { HistoricalMoistureChart } from '../components/HistoricalMoistureChart';
 import { WaterBudgetSection } from '../components/WaterBudgetSection';
+import { CropYieldPredictionSection } from '../components/CropYieldPredictionSection';
+import { SeasonalSustainabilityAuditSection } from '../components/SeasonalSustainabilityAuditSection';
 import { ToastNotificationContainer } from '../components/ToastNotificationContainer';
 import { AlertsCenterModal } from '../components/AlertsCenterModal';
 import { AlertPreferencesModal } from '../components/AlertPreferencesModal';
@@ -291,6 +293,16 @@ const FarmerDashboardContent: React.FC = () => {
                 </button>
               </div>
             )}
+
+            {/* Story 7: ML Crop Yield Forecast & What-If Climate Simulation */}
+            <div style={{ marginTop: '2rem' }}>
+              <CropYieldPredictionSection />
+            </div>
+
+            {/* Story 20: Seasonal Water Efficiency & Sustainability Audit */}
+            <SeasonalSustainabilityAuditSection
+              fieldId={fields[0]?.field.field_id || 'field-001'}
+            />
           </>
         )}
 
