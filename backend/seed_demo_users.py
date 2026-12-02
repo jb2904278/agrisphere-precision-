@@ -9,7 +9,8 @@ Run from the BTS630 root directory:
 
 Idempotent: existing accounts are left untouched.
 """
-import sys, os
+import sys, os, hashlib
+from datetime import date, datetime, timedelta, timezone
 
 # Put backend package on the path so we can import app.*
 sys.path.insert(0, os.path.join(os.path.dirname(__file__)))
@@ -17,8 +18,165 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__)))
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 from app.database import engine, SessionLocal
-from app.models import Base, User, Role, UserRole, ROLE_DESCRIPTIONS
+from app.models import (
+    Base, User, Role, UserRole, ROLE_DESCRIPTIONS,
+    Farm, Field, SensorDevice, TelemetryReading, CropSeason,
+    AgronomistClientAssignment,
+)
 from app.services.security import hash_password
+
+
+def _sha256(raw: str) -> str:
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _seed_demo_farm_data(db: Session) -> None:
+    """Idempotently seed demo farm, fields (field-001..003), sensors, telemetry, and crop seasons."""
+    farmer = db.query(User).filter(func.lower(User.email) == "farmer@demo.com").first()
+    agro = db.query(User).filter(func.lower(User.email) == "agro@demo.com").first()
+    if farmer is None:
+        return
+
+    farm = db.query(Farm).filter(Farm.owner_user_id == farmer.id).first()
+    if farm is None:
+        farm = Farm(
+            name="Green Valley Demo Farm",
+            owner_user_id=farmer.id,
+            location="Guelph, Ontario",
+        )
+        db.add(farm)
+        db.flush()
+
+    if agro is not None:
+        existing_assign = (
+            db.query(AgronomistClientAssignment)
+            .filter(
+                AgronomistClientAssignment.agronomist_user_id == agro.id,
+                AgronomistClientAssignment.farmer_user_id == farmer.id,
+            )
+            .first()
+        )
+        if existing_assign is None:
+            db.add(AgronomistClientAssignment(
+                agronomist_user_id=agro.id,
+                farmer_user_id=farmer.id,
+            ))
+
+    demo_fields = [
+        {
+            "field_id": "field-001",
+            "name": "North Valley – Corn Field A",
+            "area_hectares": 38.0,
+            "crop_type": "corn",
+            "growth_stage": "mid_season",
+            "soil_type": "loam",
+            "field_capacity": 32.0,
+            "wilting_point": 14.0,
+            "root_depth_m": 1.2,
+            "mad_depletion_fraction": 0.50,
+            "irrigation_flow_rate_lph": 60000.0,
+            "application_efficiency": 0.90,
+            "probe_id": "probe-001",
+            "m10": 24.5, "m30": 26.8, "m60": 29.1,
+            "planting_days_ago": 65, "harvest_days_ahead": 55,
+        },
+        {
+            "field_id": "field-002",
+            "name": "South Ridge – Wheat Field 4",
+            "area_hectares": 24.0,
+            "crop_type": "wheat",
+            "growth_stage": "development",
+            "soil_type": "sandy_loam",
+            "field_capacity": 28.0,
+            "wilting_point": 12.0,
+            "root_depth_m": 0.8,
+            "mad_depletion_fraction": 0.55,
+            "irrigation_flow_rate_lph": 45000.0,
+            "application_efficiency": 0.88,
+            "probe_id": "probe-002",
+            "m10": 20.4, "m30": 22.9, "m60": 25.0,
+            "planting_days_ago": 35, "harvest_days_ahead": 75,
+        },
+        {
+            "field_id": "field-003",
+            "name": "East Terrace – Tomato Plot 2",
+            "area_hectares": 12.0,
+            "crop_type": "tomato",
+            "growth_stage": "development",
+            "soil_type": "clay_loam",
+            "field_capacity": 35.0,
+            "wilting_point": 16.0,
+            "root_depth_m": 0.6,
+            "mad_depletion_fraction": 0.40,
+            "irrigation_flow_rate_lph": 30000.0,
+            "application_efficiency": 0.92,
+            "probe_id": "probe-003",
+            "m10": 27.2, "m30": 29.5, "m60": 31.0,
+            "planting_days_ago": 40, "harvest_days_ahead": 60,
+        },
+    ]
+
+    today = date.today()
+    now = datetime.now(timezone.utc)
+
+    for spec in demo_fields:
+        field = db.query(Field).filter(Field.field_id == spec["field_id"]).first()
+        if field is None:
+            field = Field(
+                field_id=spec["field_id"],
+                name=spec["name"],
+                area_hectares=spec["area_hectares"],
+                crop_type=spec["crop_type"],
+                growth_stage=spec["growth_stage"],
+                soil_type=spec["soil_type"],
+                field_capacity=spec["field_capacity"],
+                wilting_point=spec["wilting_point"],
+                root_depth_m=spec["root_depth_m"],
+                mad_depletion_fraction=spec["mad_depletion_fraction"],
+                irrigation_flow_rate_lph=spec["irrigation_flow_rate_lph"],
+                application_efficiency=spec["application_efficiency"],
+                is_active=True,
+                farm_id=farm.id,
+            )
+            db.add(field)
+            db.flush()
+
+        device = db.query(SensorDevice).filter(SensorDevice.device_id == spec["probe_id"]).first()
+        if device is None:
+            db.add(SensorDevice(
+                device_id=spec["probe_id"],
+                field_id=spec["field_id"],
+                bearer_token_hash=_sha256(f"test_token_{spec['probe_id']}"),
+                is_active=True,
+                health_index=98.0,
+                battery_health_status="NORMAL",
+            ))
+
+        has_reading = db.query(TelemetryReading).filter(TelemetryReading.field_id == spec["field_id"]).first()
+        if has_reading is None:
+            for h in range(4):
+                db.add(TelemetryReading(
+                    device_id=spec["probe_id"],
+                    timestamp=now - timedelta(hours=h),
+                    field_id=spec["field_id"],
+                    moisture_10cm=round(spec["m10"] + h * 0.2, 1),
+                    moisture_30cm=round(spec["m30"] + h * 0.1, 1),
+                    moisture_60cm=round(spec["m60"], 1),
+                    soil_temperature_c=19.5,
+                    battery_voltage=3.9,
+                ))
+
+        has_season = db.query(CropSeason).filter(CropSeason.field_id == spec["field_id"]).first()
+        if has_season is None:
+            db.add(CropSeason(
+                field_id=spec["field_id"],
+                crop_type=spec["crop_type"],
+                planting_date=today - timedelta(days=spec["planting_days_ago"]),
+                expected_harvest_date=today + timedelta(days=spec["harvest_days_ahead"]),
+                status="active",
+            ))
+
+    db.commit()
 
 DEMO_USERS = [
     {"email": "farmer@demo.com",  "full_name": "Demo Farmer",     "role": "farmer",     "password": "Demo1234!"},
@@ -78,6 +236,8 @@ def seed():
             print("ℹ️   Already exist (skipped):")
             for s in skipped:
                 print(f"      {s}")
+
+        _seed_demo_farm_data(db)
 
         print("\nDemo credentials summary:")
         print("  farmer@demo.com   / Demo1234!  → role: FARMER")
