@@ -351,7 +351,7 @@ export const SeasonalSustainabilityAuditSection: React.FC<Props> = ({ fieldId = 
             {audit.crop_wue_kg_per_m3.toFixed(2)} <span style={{ fontSize: '0.9rem', fontWeight: 500 }}>kg/m³</span>
           </div>
           <div style={{ fontSize: '0.75rem', color: 'var(--text-muted, #94a3b8)' }}>
-            {(audit.total_harvest_yield_kg / 1000).toFixed(1)} t Total Harvest Yield
+            {(audit.total_harvest_yield_kg / 1000).toFixed(1)} t Harvested ({audit.crop_wue_kg_per_m3.toFixed(2)} kg grown per m³ water)
           </div>
         </div>
 
@@ -428,6 +428,9 @@ export const SeasonalSustainabilityAuditSection: React.FC<Props> = ({ fieldId = 
           <div>
             <div style={{ fontSize: '0.8rem', fontWeight: 700, color: '#f59e0b' }}>
               Cryptographic Data Integrity Checksum (SHA-256)
+            </div>
+            <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary, #cbd5e1)', marginBottom: '0.15rem' }}>
+              Tamper-proof digital fingerprint verifying seasonal sensor &amp; irrigation records were not altered.
             </div>
             <div
               style={{

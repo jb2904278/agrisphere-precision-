@@ -100,7 +100,7 @@ export const CropYieldPredictionSection: React.FC = () => {
               cursor: 'help',
             }}
           >
-            {activeScenario.name === 'Baseline' ? 'P50 EXPECTED MEDIAN YIELD' : `SIMULATED YIELD: ${activeScenario.name.toUpperCase()}`}
+            {activeScenario.name === 'Baseline' ? 'EXPECTED HARVEST YIELD (MOST LIKELY)' : `SIMULATED YIELD: ${activeScenario.name.toUpperCase()}`}
           </div>
 
           <div style={{ fontSize: '1.85rem', fontWeight: 800, color: 'var(--text-primary, #ffffff)', marginBottom: '0.75rem' }}>
@@ -127,13 +127,13 @@ export const CropYieldPredictionSection: React.FC = () => {
             }}
           >
             <div>
-              <strong style={{ color: '#93c5fd' }}>P10 Floor:</strong> 7.03 t/ha
+              <strong style={{ color: '#93c5fd' }}>Worst Case (P10):</strong> 7.03 t/ha
             </div>
             <div>
-              <strong style={{ color: '#10b981' }}>P50 Median:</strong> 7.64 t/ha
+              <strong style={{ color: '#10b981' }}>Expected (P50):</strong> 7.64 t/ha
             </div>
             <div>
-              <strong style={{ color: '#fbbf24' }}>P90 Ceiling:</strong> 8.25 t/ha
+              <strong style={{ color: '#fbbf24' }}>Best Case (P90):</strong> 8.25 t/ha
             </div>
           </div>
 
@@ -144,8 +144,8 @@ export const CropYieldPredictionSection: React.FC = () => {
           >
             <Calendar size={15} style={{ color: '#f43f5e' }} />
             <span style={{ color: 'var(--text-secondary, #94a3b8)' }}>
-              Forecasted Harvest Window:{' '}
-              <strong style={{ color: '#38bdf8' }}>March 6, 2027 – March 12, 2027</strong> (Maturity GDD: 1500)
+              Expected Harvest Dates:{' '}
+              <strong style={{ color: '#38bdf8' }}>March 6, 2027 – March 12, 2027</strong> (1500 Heat Units to Maturity)
             </span>
           </div>
 
@@ -165,11 +165,11 @@ export const CropYieldPredictionSection: React.FC = () => {
           >
             <span style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
               <Zap size={12} style={{ color: '#fbbf24' }} />
-              Inference Latency: <strong style={{ color: 'var(--text-primary, #f1f5f9)' }}>2.69 ms</strong>
+              Prediction Speed: <strong style={{ color: 'var(--text-primary, #f1f5f9)' }}>2.69 ms</strong>
             </span>
             <span style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
               <CheckCircle2 size={12} style={{ color: '#10b981' }} />
-              Monotonic Guarantee: <strong style={{ color: '#10b981' }}>Passed (100%)</strong>
+              Range Order Check (P10 ≤ P50 ≤ P90): <strong style={{ color: '#10b981' }}>Passed</strong>
             </span>
           </div>
         </div>
@@ -199,7 +199,7 @@ export const CropYieldPredictionSection: React.FC = () => {
               cursor: 'help',
             }}
           >
-            WHAT-IF CLIMATE SENSITIVITY ANALYSIS
+            WHAT-IF WEATHER IMPACT SIMULATOR
           </div>
 
           <table
